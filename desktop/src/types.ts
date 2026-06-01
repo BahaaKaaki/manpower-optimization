@@ -59,6 +59,10 @@ export type Settings = {
   max_ratio_overrides: Record<string, string>;
   optimization_mode: OptimizationMode;
   target_headcounts: Record<string, number>;
+  // R6: per-(family, activity) target plan for target mode. Source of truth for
+  // each family's total headcount (= sum of its activity cells) and the
+  // driver recompute. Keyed family -> activity -> count.
+  target_activity_splits: Record<string, Record<string, number>>;
   custom_families: CustomFamilySpec[];
 };
 
@@ -80,6 +84,9 @@ export type UploadResponse = {
   unmapped_pairs?: UnmappedPair[];
   workbook_pairs?: ActivityProfession[];
   has_performance_column?: boolean;
+  // R6: current per-(family, activity) headcounts, used to pre-fill the
+  // target-mode activity inputs. Keyed family -> activity -> count.
+  family_activity_breakdown?: Record<string, Record<string, number>>;
   families?: FamilySummary[];
 };
 

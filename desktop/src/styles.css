@@ -4815,6 +4815,48 @@ tbody tr:hover td:first-child {
   width: 80px;
 }
 
+/* R6: per-activity target breakdown rows */
+.target-expand {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border-light);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.target-expand:hover {
+  border-color: var(--accent-400);
+  color: var(--accent-600);
+}
+
+.target-total {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.target-activity-row td {
+  border-bottom: 1px dashed var(--border-light);
+  background: var(--bg-subtle, rgba(0, 0, 0, 0.02));
+}
+
+.target-activity-name {
+  padding-left: 18px !important;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.target-row--zeroed > td {
+  background: rgba(216, 162, 0, 0.07);
+}
+
 /* Optimization Mode card grid (two side-by-side option cards). */
 .mode-card-grid {
   display: grid;

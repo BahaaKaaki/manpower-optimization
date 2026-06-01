@@ -28,6 +28,7 @@ from manpower_app.service import (
     OptimizationSettings,
     ProcessedWorkbook,
     calculate_target_split_from_data,
+    collect_family_activity_breakdown,
     dataframe_records,
     prepare_model_data,
     process_workbook,
@@ -166,6 +167,9 @@ class OptimizationSettingsRequest(BaseModel):
     job_family_mapping: dict[str, str] = Field(default_factory=dict)
     optimization_mode: Literal["current", "target"] = "current"
     target_headcounts: dict[str, int] = Field(default_factory=dict)
+    # R6: per-(family, activity) target plan. Source of truth for target-mode
+    # family totals AND driver re-computation. Empty preserves legacy behavior.
+    target_activity_splits: dict[str, dict[str, int]] = Field(default_factory=dict)
     custom_families: list[CustomFamilySpecRequest] = Field(default_factory=list)
 
     def to_settings(self) -> OptimizationSettings:
@@ -362,6 +366,11 @@ def _build_upload_response(processed: ProcessedWorkbook, filename: str | None) -
         "unmapped_pairs": processed.unmapped_pairs,
         "workbook_pairs": processed.workbook_pairs,
         "has_performance_column": bool(processed.has_performance_column),
+        # R6: current per-(family, activity) headcounts so the target-mode UI can
+        # pre-fill the activity inputs from the uploaded payroll.
+        "family_activity_breakdown": collect_family_activity_breakdown(
+            processed.inhouse_cleaned, processed.subcontractor_cleaned
+        ),
         "families": families,
     }
 

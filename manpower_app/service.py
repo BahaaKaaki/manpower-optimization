@@ -132,6 +132,14 @@ class OptimizationSettings:
     # Tier 5: target manpower plan mode. Empty defaults preserve historical behavior.
     optimization_mode: str = "current"  # "current" | "target"
     target_headcounts: dict[str, int] = field(default_factory=dict)
+    # R6: per-(family, activity) target headcounts for target mode. When supplied,
+    # this is the source of truth for BOTH each family's total headcount (= sum of
+    # its activity cells) AND the driver re-computation: the activity granularity
+    # lets the engine recompute driver-based minimums (Safety Officers, Foremen,
+    # Supervisors) from the target plan instead of freezing them at the uploaded
+    # payroll counts. Shape: {family: {activity: count}}. Empty preserves the
+    # legacy family-level `target_headcounts` behavior.
+    target_activity_splits: dict[str, dict[str, int]] = field(default_factory=dict)
     custom_families: list[CustomFamilySpec] = field(default_factory=list)
 
 
@@ -200,6 +208,73 @@ def _collect_workbook_pairs(
         {"activity": str(row["Activity_Standardized"]), "profession": str(row["Profession_Standardized"])}
         for _, row in combined.iterrows()
     ]
+
+
+def collect_family_activity_breakdown(
+    inhouse_df: pd.DataFrame,
+    subcontractor_df: pd.DataFrame,
+) -> dict[str, dict[str, int]]:
+    """Current per-(job family, activity) in-house + outsourced headcount.
+
+    Returned shape is ``{family: {activity: count}}``. The desktop client uses this
+    to pre-fill the target-mode activity inputs from the uploaded payroll so the
+    user only edits the cells that change. Both sheets are counted because the
+    target plan is a TOTAL headcount per (family, activity), regardless of current
+    in-house vs outsourced status.
+    """
+    parts = []
+    for df in (inhouse_df, subcontractor_df):
+        if df is None or df.empty:
+            continue
+        if not {"Job_Family", "Activity_Standardized"}.issubset(df.columns):
+            continue
+        sub = df[["Job_Family", "Activity_Standardized"]].copy()
+        sub = sub[
+            sub["Job_Family"].notna()
+            & sub["Job_Family"].astype(str).str.strip().ne("")
+            & sub["Activity_Standardized"].astype(str).str.strip().ne("")
+        ]
+        parts.append(sub)
+    if not parts:
+        return {}
+    combined = pd.concat(parts, ignore_index=True)
+    grouped = combined.groupby(["Job_Family", "Activity_Standardized"]).size()
+    breakdown: dict[str, dict[str, int]] = {}
+    for (family, activity), count in grouped.items():
+        breakdown.setdefault(str(family), {})[str(activity)] = int(count)
+    return breakdown
+
+
+def _synthesize_target_workforce(
+    target_activity_splits: dict[str, dict[str, int]],
+) -> pd.DataFrame:
+    """Build a synthetic standardized-workforce frame from per-(family, activity)
+    target counts so ``calculate_driver_values`` can recompute driver-based
+    minimums in target mode.
+
+    For each (family, activity) cell with count N we emit N rows carrying that
+    activity and job family. ``Profession_Standardized`` is set to the family name
+    as a best-effort so the few profession-based drivers (e.g. Showroom Supervisor)
+    still approximate correctly — for the labor families that feed drivers, the
+    profession and family names coincide.
+    """
+    rows: list[dict[str, str]] = []
+    for family, by_activity in (target_activity_splits or {}).items():
+        for activity, count in (by_activity or {}).items():
+            n = int(safe_numeric(count))
+            if n <= 0 or not str(activity).strip():
+                continue
+            rows.extend(
+                {
+                    "Activity_Standardized": str(activity),
+                    "Profession_Standardized": str(family),
+                    "Job_Family": str(family),
+                }
+                for _ in range(n)
+            )
+    return pd.DataFrame(
+        rows, columns=["Activity_Standardized", "Profession_Standardized", "Job_Family"]
+    )
 
 
 def _inject_custom_family_rows(
@@ -694,6 +769,38 @@ def prepare_model_data(
             lambda row: int(settings.target_headcounts.get(row["Job Family"], row["Current Headcount"])),
             axis=1,
         )
+
+    # R6: activity-level target plan. When per-(family, activity) targets are
+    # supplied they are the source of truth in target mode. Two effects, applied
+    # BEFORE any downstream derivation reads Current Headcount / Driver Value:
+    #   1. Each family's total headcount = sum of its activity cells.
+    #   2. Driver-based minimums (Safety Officers, Foremen, Supervisors) are
+    #      recomputed from a synthetic workforce built out of those cells, instead
+    #      of staying frozen at the uploaded payroll counts. Safety Officer is a
+    #      special case: its driver is the TOTAL target headcount across every
+    #      family (consultant R6 — safety cover scales with the whole site).
+    if settings.optimization_mode == "target" and settings.target_activity_splits:
+        family_totals = {
+            family: sum(int(safe_numeric(c)) for c in by_activity.values())
+            for family, by_activity in settings.target_activity_splits.items()
+        }
+        data["Current Headcount"] = data.apply(
+            lambda row: int(family_totals.get(row["Job Family"], row["Current Headcount"])),
+            axis=1,
+        )
+        synthetic_workforce = _synthesize_target_workforce(settings.target_activity_splits)
+        recomputed_target_drivers = calculate_driver_values(
+            synthetic_workforce,
+            driver_overrides=settings.driver_overrides or None,
+        )
+        # Safety Officer driver = total planned headcount across all families.
+        recomputed_target_drivers["Safety Officer"] = int(
+            sum(family_totals.values())
+        )
+        for family, driver_value in recomputed_target_drivers.items():
+            mask = data["Job Family"] == family
+            if mask.any():
+                data.loc[mask, "Driver Value"] = driver_value
 
     # Batch-2: when the active BU configuration supplies outsourceability or driver
     # overrides, re-derive the affected per-family columns BEFORE the downstream LP
