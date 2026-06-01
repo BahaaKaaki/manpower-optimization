@@ -346,21 +346,10 @@ function FamilyMixBar({
             );
           })}
         </span>
-        <span className="family-mix-chips">
-          {segments
-            .filter((s) => s.value > 0)
-            .map((segment) => {
-              const noun = segment.value === 1 ? segment.longLabel : segment.longLabelPlural;
-              return (
-                <span
-                  key={segment.key}
-                  className={`family-mix-chip family-mix-chip--${segment.key}`}
-                >
-                  <strong>{formatNumber(segment.value, 0)}</strong> {noun}
-                </span>
-              );
-            })}
-        </span>
+        {/* Counts live ON the bar segments above. The legend (colored circle +
+            name, no numbers) is the single strip rendered once beneath the whole
+            breakdown — per consultant R6 feedback, the per-bar chip row that
+            repeated the counts has been removed. */}
       </span>
     </span>
   );

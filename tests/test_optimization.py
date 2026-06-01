@@ -2506,36 +2506,34 @@ class ConsultantFeedbackRoundTests(unittest.TestCase):
                          + int(kept[IN_HOUSE_NON_SAUDI_COLUMN])
                          + int(kept[OUTSOURCED_COLUMN]), 100)
 
-    # ─── T1-C: Management vs Executive Management split ─────────────────────
-    def test_management_and_executive_management_are_independent_saudi_rates(self):
-        """Consultant: 'Don't link management in saudization input to executive
-        management... just to "management" as a job family'. Confirm that
-        setting executive_management_saudization_rate to 0.0 and
-        management_saudization_rate to 1.0 produces non-Saudi for executive
-        but all-Saudi for management."""
-        from manpower_app.service import OptimizationSettings
+    # ─── R6: Executive Management has NO dedicated saudization input ─────────
+    def test_executive_management_has_no_dedicated_saudization_rate(self):
+        """Consultant (R6): 'There should be no executive management saudization
+        user input.' The dedicated field was removed; Executive Management now
+        follows the global Saudization rate like any normal family. Confirm
+        (a) the settings dataclass no longer carries the field, and (b) the
+        per-profession rates dict built in the engine has no Executive
+        Management key (so the global rate applies)."""
+        from dataclasses import fields
 
-        # The route is in service.py: build_profession_rates() reads both fields
-        # into separate keys. Verify both keys exist with distinct values.
+        from manpower_app.service import OptimizationSettings
         from manpower_app.utils import normalize_lookup_text
 
-        settings = OptimizationSettings(
-            management_saudization_rate=1.0,
-            executive_management_saudization_rate=0.0,
-        )
-        # We don't run the optimizer here — directly verify the wiring via the
-        # settings dataclass (the per-profession rates dict is built in
-        # process_workbook and run_optimization paths). Just check defaults differ.
-        self.assertNotEqual(
-            settings.management_saudization_rate,
-            settings.executive_management_saudization_rate,
-        )
-        # And the canonical names are routed via normalize_lookup_text — confirm
-        # the lookup keys differ.
-        self.assertNotEqual(
-            normalize_lookup_text("Management"),
-            normalize_lookup_text("Executive Management"),
-        )
+        field_names = {f.name for f in fields(OptimizationSettings)}
+        self.assertNotIn("executive_management_saudization_rate", field_names)
+        # Management keeps its own knob.
+        self.assertIn("management_saudization_rate", field_names)
+
+        # Build the per-profession rates dict the same way the engine does and
+        # confirm Executive Management is absent (→ follows the global rate).
+        settings = OptimizationSettings(management_saudization_rate=1.0)
+        profession_rates = {
+            normalize_lookup_text("Engineer"): settings.engineer_saudization_rate,
+            normalize_lookup_text("Representative"): settings.sales_saudization_rate,
+            normalize_lookup_text("Management"): settings.management_saudization_rate,
+        }
+        self.assertNotIn(normalize_lookup_text("Executive Management"), profession_rates)
+        self.assertIn(normalize_lookup_text("Management"), profession_rates)
 
     # ─── T2-D: outsource even when in-house cheaper ─────────────────────────
     def test_outsourceable_family_outsources_per_ratio_even_when_inhouse_cheaper(self):

@@ -184,7 +184,15 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
       }
       setConfig(result.configuration);
       setHasSavedConfig(true);
-      setImportStatus("Values updated. Review below and click Use this BU when ready.");
+      // Persist the imported config immediately. Previously it only lived in
+      // component state until the user clicked "Use this BU" (saveAll); if they
+      // navigated away or ran an optimization first, the optimize path read the
+      // stale persisted config and the edited values appeared to reset
+      // (consultant R6: edited 1:40 -> 1:20, but optimize used 1:40). Persisting
+      // on a clean import makes the uploaded values durable right away.
+      await persistSet(configKey(buCode), result.configuration);
+      onSaved?.(buCode);
+      setImportStatus("Values imported and saved. Review below, or click Use this BU to continue.");
     } catch (err) {
       setImportErrors([err instanceof Error ? err.message : String(err)]);
       setImportStatus("Upload failed.");

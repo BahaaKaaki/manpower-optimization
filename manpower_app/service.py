@@ -106,10 +106,10 @@ class OptimizationSettings:
     engineer_saudization_rate: float = 0.25
     sales_saudization_rate: float = 0.60
     management_saudization_rate: float = 0.35
-    # Executive Management has its own input separate from the broader Management
-    # family per consultant feedback — the two were previously controlled by a single
-    # rate which led to one input affecting both.
-    executive_management_saudization_rate: float = 0.35
+    # NOTE: there is intentionally no Executive Management rate. Per consultant
+    # feedback (R6) the dedicated input was removed; the Executive Management job
+    # family now simply follows the global Saudization rate like any other family
+    # without a per-profession override.
     # Phase 3: protect high-performing in-house employees from being outsourced.
     # When ON (Current mode only), each in-house employee with
     # `Manpower Performance >= high_performer_threshold` is treated as a per-family
@@ -926,7 +926,6 @@ def prepare_model_data(
     profession_saudization_rates = {
         normalize_lookup_text("Engineer"): settings.engineer_saudization_rate,
         normalize_lookup_text("Representative"): settings.sales_saudization_rate,
-        normalize_lookup_text("Executive Management"): settings.executive_management_saudization_rate,
         normalize_lookup_text("Management"): settings.management_saudization_rate,
     }
 
@@ -1094,7 +1093,6 @@ def build_optimization_audit(
     profession_rates = {
         normalize_lookup_text("Engineer"): settings.engineer_saudization_rate,
         normalize_lookup_text("Representative"): settings.sales_saudization_rate,
-        normalize_lookup_text("Executive Management"): settings.executive_management_saudization_rate,
         normalize_lookup_text("Management"): settings.management_saudization_rate,
     }
 

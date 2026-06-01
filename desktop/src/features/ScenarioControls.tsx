@@ -413,15 +413,6 @@ export function ScenarioControls({
                     value={settings.management_saudization_rate}
                     onChange={(value) => onUpdate("management_saudization_rate", value)}
                   />
-                  <NumberField
-                    label="Executive Management"
-                    min={0}
-                    max={1}
-                    value={settings.executive_management_saudization_rate}
-                    onChange={(value) =>
-                      onUpdate("executive_management_saudization_rate", value)
-                    }
-                  />
                 </FieldStack>
               </div>
             </div>
@@ -476,79 +467,89 @@ export function ScenarioControls({
             </div>
           </AccordionSection>
 
-          {!isTargetMode ? (
-            <AccordionSection
-              id="protection"
-              title="Workforce Protection"
-              isOpen={openSections.has("protection")}
-              onToggle={toggleSection}
-            >
-              <FieldStack>
-                <ToggleField
-                  label="Protect Current Saudis"
-                  hint="On: optimizer cannot reduce current Saudis. Set the % below to protect a fraction instead of all."
-                  checked={(settings.protect_current_saudi_percent ?? 1) > 0}
-                  onChange={(value) => {
-                    onUpdate("protect_current_saudi_percent", value ? 1 : 0);
-                    onUpdate("can_reduce_current_saudi", !value);
-                  }}
-                />
-                <NumberField
-                  label="Protection level"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={Math.round(((settings.protect_current_saudi_percent ?? 1) * 100))}
-                  disabled={(settings.protect_current_saudi_percent ?? 1) <= 0}
-                  suffix="% of current Saudis"
-                  onChange={(value) => {
-                    const pct = Math.max(0, Math.min(100, value)) / 100;
-                    onUpdate("protect_current_saudi_percent", pct);
-                    onUpdate("can_reduce_current_saudi", pct <= 0);
-                  }}
-                />
-                <ToggleField
-                  label="Protect tenured employees"
-                  checked={settings.protect_tenured_inhouse}
-                  onChange={(value) => onUpdate("protect_tenured_inhouse", value)}
-                />
-                <NumberField
-                  label="Minimum tenure"
-                  min={0}
-                  max={60}
-                  step={0.5}
-                  value={settings.tenure_threshold_years}
-                  disabled={!settings.protect_tenured_inhouse}
-                  suffix="years"
-                  onChange={(value) => onUpdate("tenure_threshold_years", value)}
-                />
-                <ToggleField
-                  label="Protect high performers"
-                  checked={hasPerformanceColumn && settings.protect_high_performers}
-                  disabled={!hasPerformanceColumn}
-                  onChange={(value) => onUpdate("protect_high_performers", value)}
-                />
-                <NumberField
-                  label="High-performer threshold"
-                  min={1}
-                  max={5}
-                  step={1}
-                  value={settings.high_performer_threshold}
-                  disabled={!hasPerformanceColumn || !settings.protect_high_performers}
-                  suffix="and above"
-                  onChange={(value) => onUpdate("high_performer_threshold", value)}
-                />
-                {!hasPerformanceColumn ? (
-                  <p className="field-caption field-caption--warn">
-                    Performance scores missing - add a{" "}
-                    <code>Manpower Performance</code> column (1-5 per
-                    employee) to the Inhouse sheet of the uploaded payroll to
-                    enable this protection.
-                  </p>
-                ) : null}
-              </FieldStack>
-            </AccordionSection>
-          ) : null}
+          {/* Workforce Protection is available in BOTH Current and Target mode.
+              Previously this whole accordion was hidden in Target mode, but the
+              saved Saudi/tenure protection values still applied silently — so a
+              50% protection set in Current mode leaked into Target runs with no
+              visible control (consultant R6). Showing the panel in both modes
+              fixes the leak and lets the user set protection per mode. The
+              high-performer sub-block stays Current-mode only because the engine
+              ignores it in Target mode by design (Phase 3). */}
+          <AccordionSection
+            id="protection"
+            title="Workforce Protection"
+            isOpen={openSections.has("protection")}
+            onToggle={toggleSection}
+          >
+            <FieldStack>
+              <ToggleField
+                label="Protect Current Saudis"
+                hint="On: optimizer cannot reduce current Saudis. Set the % below to protect a fraction instead of all."
+                checked={(settings.protect_current_saudi_percent ?? 1) > 0}
+                onChange={(value) => {
+                  onUpdate("protect_current_saudi_percent", value ? 1 : 0);
+                  onUpdate("can_reduce_current_saudi", !value);
+                }}
+              />
+              <NumberField
+                label="Protection level"
+                min={0}
+                max={100}
+                step={5}
+                value={Math.round(((settings.protect_current_saudi_percent ?? 1) * 100))}
+                disabled={(settings.protect_current_saudi_percent ?? 1) <= 0}
+                suffix="% of current Saudis"
+                onChange={(value) => {
+                  const pct = Math.max(0, Math.min(100, value)) / 100;
+                  onUpdate("protect_current_saudi_percent", pct);
+                  onUpdate("can_reduce_current_saudi", pct <= 0);
+                }}
+              />
+              <ToggleField
+                label="Protect tenured employees"
+                checked={settings.protect_tenured_inhouse}
+                onChange={(value) => onUpdate("protect_tenured_inhouse", value)}
+              />
+              <NumberField
+                label="Minimum tenure"
+                min={0}
+                max={60}
+                step={0.5}
+                value={settings.tenure_threshold_years}
+                disabled={!settings.protect_tenured_inhouse}
+                suffix="years"
+                onChange={(value) => onUpdate("tenure_threshold_years", value)}
+              />
+              {!isTargetMode ? (
+                <>
+                  <ToggleField
+                    label="Protect high performers"
+                    checked={hasPerformanceColumn && settings.protect_high_performers}
+                    disabled={!hasPerformanceColumn}
+                    onChange={(value) => onUpdate("protect_high_performers", value)}
+                  />
+                  <NumberField
+                    label="High-performer threshold"
+                    min={1}
+                    max={5}
+                    step={1}
+                    value={settings.high_performer_threshold}
+                    disabled={!hasPerformanceColumn || !settings.protect_high_performers}
+                    suffix="and above"
+                    onChange={(value) => onUpdate("high_performer_threshold", value)}
+                  />
+                  {!hasPerformanceColumn ? (
+                    <p className="field-caption field-caption--warn">
+                      Performance scores missing - add a{" "}
+                      <code>Manpower Performance</code> column (1-5 per
+                      employee) to the Inhouse sheet of the uploaded payroll to
+                      enable this protection.
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+            </FieldStack>
+          </AccordionSection>
 
           {isTargetMode ? (
           <AccordionSection
