@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 
 import { SectionHeader } from "../components/SectionHeader";
 import type { FamilySummary, Settings } from "../types";
@@ -321,6 +321,17 @@ export function ScenarioControls({
   // R23: all input accordions start closed so the user can scan the categories
   // before drilling in. Target mode still auto-expands the Target panel below.
   const [openSections, setOpenSections] = useState<Set<AccordionId>>(() => new Set());
+  // R6: which families have their per-activity target breakdown expanded.
+  const [openTargetFamilies, setOpenTargetFamilies] = useState<Set<string>>(() => new Set());
+
+  function toggleTargetFamily(family: string) {
+    setOpenTargetFamilies((current) => {
+      const next = new Set(current);
+      if (next.has(family)) next.delete(family);
+      else next.add(family);
+      return next;
+    });
+  }
 
   function toggleSection(id: AccordionId) {
     setOpenSections((current) => {
@@ -349,6 +360,44 @@ export function ScenarioControls({
     }
     onUpdate("target_headcounts", next);
   }
+
+  // R6: per-(family, activity) target plan. Seeded from the uploaded payroll in
+  // App.consumeUploadResponse; here the user edits individual activity cells.
+  const activitySplits = settings.target_activity_splits ?? {};
+
+  function setActivityTarget(family: string, activity: string, value: number | null) {
+    const nextMap: Record<string, Record<string, number>> = {};
+    for (const [fam, byAct] of Object.entries(activitySplits)) {
+      nextMap[fam] = { ...byAct };
+    }
+    if (!nextMap[family]) nextMap[family] = {};
+    nextMap[family][activity] = Math.max(0, (value ?? 0) | 0);
+    onUpdate("target_activity_splits", nextMap);
+  }
+
+  function familyActivities(family: string): string[] {
+    return Object.keys(activitySplits[family] ?? {}).sort();
+  }
+
+  function familyTargetTotal(family: string): number {
+    const byActivity = activitySplits[family];
+    if (byActivity) {
+      return Object.values(byActivity).reduce((sum, n) => sum + (Number(n) || 0), 0);
+    }
+    // Brand-new custom families (no activity breakdown) fall back to the
+    // family-level target input.
+    return settings.target_headcounts[family] ?? 0;
+  }
+
+  // Item 5 — families planned down to zero. Their headcount drops out of every
+  // driver computation, so any supervisor / foreman / safety-officer ratio that
+  // depends on them computes from 0. Surface this so a zeroed driver isn't silent.
+  const zeroedFamilies = isTargetMode
+    ? allFamilyNames.filter((family) => {
+        const current = familyCurrentLookup.get(family) ?? 0;
+        return current > 0 && familyTargetTotal(family) === 0;
+      })
+    : [];
 
   return (
     <>
@@ -560,14 +609,26 @@ export function ScenarioControls({
           >
             <FieldStack>
               <p className="control-row-hint">
-                Type target headcount per family.
+                Set the target headcount per family, broken down by activity.
+                Expand a family to edit each activity; the family total is the sum
+                of its activities. The activity split drives the supervisor /
+                foreman / safety-officer ratios.
               </p>
+              {zeroedFamilies.length > 0 ? (
+                <p className="field-caption field-caption--warn">
+                  Planned to zero: <strong>{zeroedFamilies.join(", ")}</strong>.
+                  These families drop out of every driver calculation, so any
+                  supervisor, foreman, or safety-officer ratio that depends on
+                  them will be computed from 0.
+                </p>
+              ) : null}
               {allFamilyNames.length === 0 ? (
                 <p className="mapping-empty">No families yet. Upload a workbook first.</p>
               ) : (
                 <table className="target-headcount-table">
                   <thead>
                     <tr>
+                      <th></th>
                       <th>Family</th>
                       <th>Current</th>
                       <th>Target</th>
@@ -576,24 +637,65 @@ export function ScenarioControls({
                   <tbody>
                     {allFamilyNames.map((family) => {
                       const currentHc = familyCurrentLookup.get(family);
-                      const targetHc = settings.target_headcounts[family];
+                      const activities = familyActivities(family);
+                      const hasActivities = activities.length > 0;
+                      const isOpen = openTargetFamilies.has(family);
+                      const targetTotal = familyTargetTotal(family);
                       const placeholder = currentHc !== undefined ? String(currentHc) : "0";
                       return (
-                        <tr key={family}>
-                          <td>{family}</td>
-                          <td>{currentHc !== undefined ? currentHc : <em>new</em>}</td>
-                          <td>
-                            <NumericTextInput
-                              min={0}
-                              step={1}
-                              className="number-input target-headcount-input"
-                              value={targetHc}
-                              placeholder={placeholder}
-                              onChange={(v) => setTargetHeadcount(family, v)}
-                              onClear={() => setTargetHeadcount(family, null)}
-                            />
-                          </td>
-                        </tr>
+                        <Fragment key={family}>
+                          <tr className={targetTotal === 0 && (currentHc ?? 0) > 0 ? "target-row--zeroed" : undefined}>
+                            <td>
+                              {hasActivities ? (
+                                <button
+                                  type="button"
+                                  className="target-expand"
+                                  aria-label={isOpen ? "Collapse activities" : "Expand activities"}
+                                  onClick={() => toggleTargetFamily(family)}
+                                >
+                                  {isOpen ? "-" : "+"}
+                                </button>
+                              ) : null}
+                            </td>
+                            <td>{family}</td>
+                            <td>{currentHc !== undefined ? currentHc : <em>new</em>}</td>
+                            <td>
+                              {hasActivities ? (
+                                <span className="target-total" title="Sum of the activity rows below">
+                                  {targetTotal}
+                                </span>
+                              ) : (
+                                <NumericTextInput
+                                  min={0}
+                                  step={1}
+                                  className="number-input target-headcount-input"
+                                  value={settings.target_headcounts[family]}
+                                  placeholder={placeholder}
+                                  onChange={(v) => setTargetHeadcount(family, v)}
+                                  onClear={() => setTargetHeadcount(family, null)}
+                                />
+                              )}
+                            </td>
+                          </tr>
+                          {hasActivities && isOpen
+                            ? activities.map((activity) => (
+                                <tr key={`${family}::${activity}`} className="target-activity-row">
+                                  <td></td>
+                                  <td className="target-activity-name">{activity}</td>
+                                  <td></td>
+                                  <td>
+                                    <NumericTextInput
+                                      min={0}
+                                      step={1}
+                                      className="number-input target-headcount-input"
+                                      value={activitySplits[family]?.[activity] ?? 0}
+                                      onChange={(v) => setActivityTarget(family, activity, v)}
+                                    />
+                                  </td>
+                                </tr>
+                              ))
+                            : null}
+                        </Fragment>
                       );
                     })}
                   </tbody>

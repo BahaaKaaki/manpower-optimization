@@ -87,6 +87,7 @@ const defaultSettings: Settings = {
   max_ratio_overrides: {},
   optimization_mode: "current",
   target_headcounts: {},
+  target_activity_splits: {},
   custom_families: [],
 };
 
@@ -343,6 +344,19 @@ export default function App() {
     // "on" visually but greyed out, which is confusing).
     if (payload.has_performance_column === false && settings.protect_high_performers) {
       updateSetting("protect_high_performers", false);
+    }
+    // R6: seed the target-mode activity plan from the uploaded payroll's current
+    // per-(family, activity) headcounts. The user then edits only the cells that
+    // change; the full map is sent on optimize so driver-based minimums (Safety
+    // Officers, Foremen, Supervisors) recompute against the whole plan. A fresh
+    // upload re-seeds (a new payroll is a new baseline).
+    const breakdown = payload.family_activity_breakdown;
+    if (breakdown && Object.keys(breakdown).length > 0) {
+      const seeded: Record<string, Record<string, number>> = {};
+      for (const [family, byActivity] of Object.entries(breakdown)) {
+        seeded[family] = { ...byActivity };
+      }
+      updateSetting("target_activity_splits", seeded);
     }
   }
 

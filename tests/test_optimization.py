@@ -2925,5 +2925,125 @@ class HighPerformerProtectionTests(unittest.TestCase):
         self.assertFalse(process_workbook(io.BytesIO(buf.getvalue())).has_performance_column)
 
 
+class TargetActivitySplitDriverTests(unittest.TestCase):
+    """R6 (items 4/5/6): in Target mode, driver-based minimums must be recomputed
+    from the per-(family, activity) target plan instead of staying frozen at the
+    uploaded payroll counts. Safety Officer's driver is the TOTAL target headcount.
+    """
+
+    @staticmethod
+    def _safety_and_labor_payroll(safety: int, labor: int) -> bytes:
+        import io
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        inh = wb.active
+        inh.title = "Inhouse"
+        inh.append([
+            "No", "Location", "Profession", "Nationality",
+            "Total Paid", "Total Unpaid",
+            "Basic", "Housing Paid", "Trans Paid", "Medical Paid", "EOS Paid", "Value O.T (SAR)",
+        ])
+        n = 0
+        for _ in range(safety):
+            n += 1
+            # Installation - Officer -> Safety Officer (Partially Outsourceable, 1:50)
+            inh.append([n, "Installation", "Officer", "non-saudi",
+                        5000, 0, 4000, 500, 200, 200, 100, 0])
+        for _ in range(labor):
+            n += 1
+            # Installation - Labor -> Labor (Fully Outsourceable)
+            inh.append([n, "Installation", "Labor", "non-saudi",
+                        3000, 0, 2400, 300, 150, 100, 50, 0])
+        sub = wb.create_sheet("Subcontractor")
+        sub.append([
+            "No", "Working in", "Profession", "Nationality", "Basic",
+            "Housing Paid", "Trans Paid", "Food", "Gosi", "Value O.T (SAR)",
+            "Government Fees", "E.O.S monthly", "Service Margin",
+        ])
+        sub.append([1, "Installation", "Officer", "non-saudi", 1500, 100, 50, 30, 0, 0, 0, 0, 80])
+        sub.append([2, "Installation", "Labor", "non-saudi", 1200, 80, 40, 20, 0, 0, 0, 0, 60])
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    def test_safety_officer_minimum_recomputed_from_target_total(self):
+        """Consultant scenario: 50 Safety Officers + 500 Labor, risk 100%.
+        Safety Officer ratio is 1:50, and its driver is the total planned
+        headcount (550), so the minimum in-house is ceil(550/50) = 11 — the rest
+        outsourced. Before R6, the driver stayed frozen at the payroll count and
+        this did not happen."""
+        import io
+        from manpower_app.optimization import (
+            IN_HOUSE_NON_SAUDI_COLUMN,
+            IN_HOUSE_SAUDI_COLUMN,
+            OUTSOURCED_COLUMN,
+        )
+        from manpower_app.service import OptimizationSettings, process_workbook, run_optimization
+        from manpower_app.terminology import OPTIMIZATION_STATUS_KEY
+
+        processed = process_workbook(io.BytesIO(self._safety_and_labor_payroll(50, 500)))
+        settings = OptimizationSettings(
+            optimization_mode="target",
+            enforce_saudization=False,
+            can_reduce_current_saudi=True,
+            risk_factor=1.0,
+            target_activity_splits={
+                "Safety Officer": {"Installation": 50},
+                "Labor": {"Installation": 500},
+            },
+        )
+        result = run_optimization(processed, settings)
+        self.assertEqual(result["metadata"][OPTIMIZATION_STATUS_KEY], "Optimal")
+        so = result["data"][result["data"]["Job Family"] == "Safety Officer"].iloc[0]
+        # Driver = total planned headcount (50 + 500 = 550).
+        self.assertEqual(int(so["Driver Value"]), 550)
+        inhouse = int(so[IN_HOUSE_SAUDI_COLUMN]) + int(so[IN_HOUSE_NON_SAUDI_COLUMN])
+        self.assertEqual(inhouse, 11, f"expected 11 in-house safety officers, got {inhouse}")
+        self.assertEqual(int(so[OUTSOURCED_COLUMN]), 39)
+
+    def test_safety_officer_driver_scales_with_plan_size(self):
+        """Doubling the plan doubles the Safety Officer driver (and thus the
+        in-house floor): 50 SO + 1450 Labor -> driver 1500 -> ceil(1500/50)=30."""
+        import io
+        from manpower_app.optimization import (
+            IN_HOUSE_NON_SAUDI_COLUMN,
+            IN_HOUSE_SAUDI_COLUMN,
+        )
+        from manpower_app.service import OptimizationSettings, process_workbook, run_optimization
+
+        processed = process_workbook(io.BytesIO(self._safety_and_labor_payroll(50, 1450)))
+        settings = OptimizationSettings(
+            optimization_mode="target",
+            enforce_saudization=False,
+            can_reduce_current_saudi=True,
+            risk_factor=1.0,
+            target_activity_splits={
+                "Safety Officer": {"Installation": 50},
+                "Labor": {"Installation": 1450},
+            },
+        )
+        result = run_optimization(processed, settings)
+        so = result["data"][result["data"]["Job Family"] == "Safety Officer"].iloc[0]
+        self.assertEqual(int(so["Driver Value"]), 1500)
+        inhouse = int(so[IN_HOUSE_SAUDI_COLUMN]) + int(so[IN_HOUSE_NON_SAUDI_COLUMN])
+        self.assertEqual(inhouse, 30)
+
+    def test_collect_family_activity_breakdown_shape(self):
+        """The pre-fill breakdown surfaces current per-(family, activity) counts."""
+        import io
+        from manpower_app.service import collect_family_activity_breakdown, process_workbook
+
+        processed = process_workbook(io.BytesIO(self._safety_and_labor_payroll(50, 500)))
+        breakdown = collect_family_activity_breakdown(
+            processed.inhouse_cleaned, processed.subcontractor_cleaned
+        )
+        self.assertIn("Safety Officer", breakdown)
+        self.assertIn("Labor", breakdown)
+        # 50 in-house + 1 subcontractor safety officer in Installation.
+        self.assertEqual(breakdown["Safety Officer"].get("Installation"), 51)
+        self.assertEqual(breakdown["Labor"].get("Installation"), 501)
+
+
 if __name__ == "__main__":
     unittest.main()
