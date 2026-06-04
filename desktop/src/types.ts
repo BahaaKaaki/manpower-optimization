@@ -52,7 +52,6 @@ export type Settings = {
   engineer_saudization_rate: number;
   sales_saudization_rate: number;
   management_saudization_rate: number;
-  executive_management_saudization_rate: number;
   protect_high_performers: boolean;
   high_performer_threshold: number;
   saudi_cost_premium: number;
