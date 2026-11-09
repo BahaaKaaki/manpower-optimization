@@ -27,6 +27,10 @@ The first sync joins them, and every sync after that is an ordinary merge.
 4. **Client data stays local.** `Manpower.xlsx` is real client payroll data. Git stopped tracking it on
    2026-11-09, and `.gitignore` covers `**/Manpower.xlsx`. Keep your copy on disk and never force-add it.
    Tests and fixtures use the samples under `docs/fixtures/`.
+   A clone that still tracked the file loses its working copy when it pulls the commit that stopped
+   tracking it. This applies to colleagues' PwC clones after the first sync too. To get the file back
+   (it stays ignored):
+   `git show "$(git log --diff-filter=D -1 --format=%h -- Manpower.xlsx)^:Manpower.xlsx" > Manpower.xlsx`
 
 ## On the PwC machine
 
