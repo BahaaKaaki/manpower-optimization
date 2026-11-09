@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Default desktop permissions for the Manpower Optimization app.",
   "windows": ["main"],
-  "permissions": ["shell:allow-open", "store:default"]
+  "permissions": ["core:default", "shell:allow-open", "store:default"]
 }

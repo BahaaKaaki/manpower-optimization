@@ -256,6 +256,22 @@ function Initialize-NsisTools {
 function Build-Sidecar {
     if ($SkipSidecarBuild) {
         Write-Host "Skipping sidecar build."
+        if (-not (Test-Path -LiteralPath $SidecarPath)) {
+            throw "Sidecar not found at $SidecarPath. Omit -SkipSidecarBuild for a full build."
+        }
+        $newestPy = @("manpower_api", "manpower_app") | ForEach-Object {
+            $dir = Join-Path $RootDir $_
+            if (Test-Path -LiteralPath $dir) {
+                Get-ChildItem -LiteralPath $dir -Recurse -File -Filter "*.py" -ErrorAction SilentlyContinue
+            }
+        } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if (-not $newestPy) {
+            throw "No Python sources found under manpower_api/ or manpower_app/."
+        }
+        $sidecarTime = (Get-Item -LiteralPath $SidecarPath).LastWriteTime
+        if ($newestPy.LastWriteTime -gt $sidecarTime) {
+            throw "Bundled sidecar is older than manpower_api ($($newestPy.Name) $($newestPy.LastWriteTime)). Omit -SkipSidecarBuild so PyInstaller picks up API fixes (e.g. Windows CORS)."
+        }
         return
     }
 
