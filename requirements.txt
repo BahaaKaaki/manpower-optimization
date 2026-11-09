@@ -4,6 +4,7 @@ pulp
 plotly
 openpyxl
 fastapi
+httpx
 uvicorn
 python-multipart
 -e .

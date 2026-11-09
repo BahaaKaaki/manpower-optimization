@@ -7,30 +7,16 @@ import type {
   UploadResponse,
 } from "../types";
 
-type TauriInternals = {
-  invoke?: unknown;
-};
-
-declare global {
-  interface Window {
-    __TAURI_INTERNALS__?: TauriInternals;
-  }
-}
-
 /**
  * API origin for fetch calls.
- * - Development (Vite): default "" so requests hit the dev server and `vite.config.ts` proxies to FastAPI.
- * - Production web (Docker/Azure): build with `VITE_API_BASE=""` so paths are same-origin.
- * - Packaged desktop (Tauri): Rust picks a per-process localhost port and exposes it via invoke.
+ * - Development (Vite): "" so requests hit the dev server and `vite.config.ts` proxies to FastAPI.
+ * - Production web (Docker/Azure): build with `VITE_API_BASE=""` (set in Dockerfile) for same-origin API.
+ * - Packaged desktop (Tauri): resolve the sidecar URL via invoke. Tauri is detected with
+ *   `__TAURI_INTERNALS__` so a stray `VITE_API_BASE` in the build environment cannot force
+ *   same-origin fetches to `http://tauri.localhost` (which has no API).
  */
-function resolveStaticApiBase(): string {
-  const raw = import.meta.env.VITE_API_BASE;
-  if (raw !== undefined) return raw;
-  return "";
-}
-
-function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && typeof window.__TAURI_INTERNALS__?.invoke === "function";
+function normalizeApiBase(base: string): string {
+  return base.replace(/\/+$/, "");
 }
 
 let apiBasePromise: Promise<string> | null = null;
@@ -43,19 +29,25 @@ export function initApiBase(): Promise<string> {
   return apiBasePromise;
 }
 
-function normalizeApiBase(base: string): string {
-  return base.replace(/\/+$/, "");
+function isTauriDesktop(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 async function resolveApiBase(): Promise<string> {
   if (import.meta.env.DEV) return "";
 
-  if (isTauriRuntime()) {
+  // Packaged desktop must use the sidecar URL even if VITE_API_BASE was set in the shell during build.
+  if (isTauriDesktop()) {
     const { invoke } = await import("@tauri-apps/api/core");
     return normalizeApiBase(await invoke<string>("get_manpower_api_base"));
   }
 
-  return normalizeApiBase(resolveStaticApiBase());
+  // Docker/web production builds set VITE_API_BASE (often "").
+  if (import.meta.env.VITE_API_BASE !== undefined) {
+    return normalizeApiBase(import.meta.env.VITE_API_BASE);
+  }
+
+  return "";
 }
 
 export async function getApiBase(): Promise<string> {

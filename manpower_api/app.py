@@ -9,6 +9,8 @@ from typing import Any, Literal
 from fastapi import FastAPI, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
 from starlette.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
@@ -200,7 +202,7 @@ class AppStore:
 store = AppStore()
 app = FastAPI(title="Manpower Optimization API")
 # Browser dev (any Vite port): regex so changing `npm run dev -- --port` does not require edits here.
-# Tauri webviews use fixed origins below.
+# Tauri webviews: macOS/Linux use tauri://localhost; Windows/Android use http(s)://tauri.localhost (listed below).
 _LOCAL_HTTP_ORIGIN_RE = r"http://(127\.0\.0\.1|localhost)(:\d+)?"
 
 
@@ -208,6 +210,8 @@ def _cors_allow_origins() -> list[str]:
     origins = [
         "tauri://127.0.0.1",
         "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
     ]
     extra = os.environ.get("CORS_ALLOW_ORIGINS", "").strip()
     if extra:
@@ -225,6 +229,21 @@ app.add_middleware(
 )
 
 
+class SpaShellCacheMiddleware(BaseHTTPMiddleware):
+    """Prevent browsers from caching index.html and serving a stale JS bundle hash."""
+
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path.rstrip("/") or "/"
+        if path == "/" or path.endswith("/index.html"):
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+        return response
+
+
+app.add_middleware(SpaShellCacheMiddleware)
+
+
 def require_processed() -> ProcessedWorkbook:
     if store.processed is None:
         raise HTTPException(status_code=400, detail="Upload a workbook before running the model.")
@@ -233,7 +252,11 @@ def require_processed() -> ProcessedWorkbook:
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"status": "ok"}
+    build_id = os.environ.get("BUILD_ID", "").strip()
+    payload: dict[str, str] = {"status": "ok"}
+    if build_id:
+        payload["build_id"] = build_id
+    return payload
 
 
 @app.get("/assumptions")

@@ -209,8 +209,9 @@ class WorkbookRegressionTests(unittest.TestCase):
         payload = run_optimization(processed, OptimizationSettings())
 
         self.assertEqual(payload["metadata"]["optimization_status"], "Optimal")
-        self.assertAlmostEqual(payload["metadata"]["optimized_savings"], 0.014917296126, places=9)
-        self.assertEqual(int(payload["results"]["total_outsourced_final"]), 7865)
+        # Pinned after cap_outsourced_at_inhouse (batch 2 / Scenario 1 fix).
+        self.assertAlmostEqual(payload["metadata"]["optimized_savings"], 0.013776002841513741, places=9)
+        self.assertEqual(int(payload["results"]["total_outsourced_final"]), 7952)
         self.assertFalse(payload["audit"]["Risk-Adjusted Minimum Met"].eq(False).any())
 
 
