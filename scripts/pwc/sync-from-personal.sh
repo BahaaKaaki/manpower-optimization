@@ -1,21 +1,45 @@
 #!/usr/bin/env bash
 # The way personal main (BahaaKaaki/manpower-optimization) enters PwC main
 # (pwc-me-adv-strategyand/manpower-optimization). Runbook: docs/PWC_SYNC.md.
+#  - remotes are named like consulting-agent: origin = personal repo, pwc = PwC repo;
 #  - all work happens in the personal repo; the PwC checkout takes it only through this script;
-#  - the first run joins the two histories (they started separately); later runs are plain merges;
+#  - the histories were joined by the first sync (2026-11-09); every run since is a plain merge;
 #  - .github mirrors .github-disabled when that folder exists (PwC-only CI lives there);
 #  - it never pushes, and it stops on conflicts: resolve them (git add), then run it again to finish.
 # Usage, from the PwC checkout (runs the newest copy of this script):
-#   git fetch bahaa && bash <(git show bahaa/main:scripts/pwc/sync-from-personal.sh) [<personal commit>]
+#   git fetch origin && bash <(git show origin/main:scripts/pwc/sync-from-personal.sh) [<personal commit>]
 # Written for macOS's bash 3.2 as well as newer shells.
 set -euo pipefail
 
-PERSONAL_REMOTE="${PERSONAL_REMOTE:-bahaa}"
-PERSONAL_URL="https://github.com/BahaaKaaki/manpower-optimization.git"
+PERSONAL_REMOTE="${PERSONAL_REMOTE:-origin}"
+PWC_REMOTE="${PWC_REMOTE:-pwc}"
+PERSONAL_REPO="BahaaKaaki/manpower-optimization"
+PWC_REPO="pwc-me-adv-strategyand/manpower-optimization"
 BRANCH="main"
 TARGET="${1:-$PERSONAL_REMOTE/main}"
 
 cd "$(git rev-parse --show-toplevel)"
+
+# Each remote must point where its name says, so a sync can never merge or push the wrong way.
+url_of() { git remote get-url "$1" 2>/dev/null || true; }
+# Here-strings, not pipes: with pipefail, grep -q closing a pipe early could fail a correct match.
+url_is() { grep -qiF -- "$2" <<<"$1"; }
+personal_url="$(url_of "$PERSONAL_REMOTE")"
+pwc_url="$(url_of "$PWC_REMOTE")"
+if ! url_is "$personal_url" "$PERSONAL_REPO" || ! url_is "$pwc_url" "$PWC_REPO"; then
+  {
+    echo "Remotes must be named like consulting-agent: $PERSONAL_REMOTE = $PERSONAL_REPO, $PWC_REMOTE = $PWC_REPO."
+    echo "Found: $PERSONAL_REMOTE = ${personal_url:-(none)}, $PWC_REMOTE = ${pwc_url:-(none)}"
+    if url_is "$personal_url" "$PWC_REPO" && url_is "$(url_of bahaa)" "$PERSONAL_REPO"; then
+      echo "This is the old layout (origin = PwC, bahaa = personal). Rename once with:"
+      echo "  git remote rename origin pwc && git remote rename bahaa origin"
+    else
+      echo "Fix with git remote add / git remote set-url, then run this again."
+    fi
+    echo "Nothing synced."
+  } >&2
+  exit 1
+fi
 
 if ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
   if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -23,14 +47,11 @@ if ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
     git status --short --untracked-files=no >&2
     exit 1
   fi
-  if ! git remote get-url "$PERSONAL_REMOTE" >/dev/null 2>&1; then
-    git remote add "$PERSONAL_REMOTE" "$PERSONAL_URL"
-  fi
-  git fetch -q origin
+  git fetch -q "$PWC_REMOTE"
   git fetch -q "$PERSONAL_REMOTE"
   git switch -q "$BRANCH"
-  if ! git merge -q --ff-only "origin/$BRANCH"; then
-    echo "Local $BRANCH has commits origin/$BRANCH does not (a sync PR squashed or rebased?). Fix $BRANCH first. Nothing synced." >&2
+  if ! git merge -q --ff-only "$PWC_REMOTE/$BRANCH"; then
+    echo "Local $BRANCH has commits $PWC_REMOTE/$BRANCH does not (a sync PR squashed or rebased?). Fix $BRANCH first. Nothing synced." >&2
     exit 1
   fi
   if git merge-base --is-ancestor "$TARGET" HEAD; then
@@ -84,5 +105,5 @@ if ! git merge-base --is-ancestor "${merged:-$TARGET}" HEAD; then
 fi
 
 echo "PwC $BRANCH $(git rev-parse --short HEAD) now contains personal $(git rev-parse --short "${merged:-$TARGET}")."
-echo "Next: python -m unittest discover -s tests, then git push origin $BRANCH"
-echo "(If $BRANCH only takes PRs: push a branch and merge the PR with 'Create a merge commit', never squash or rebase.)"
+echo "Next: python -m unittest discover -s tests, then git push $PWC_REMOTE $BRANCH"
+echo "(If $BRANCH only takes PRs: push a branch to $PWC_REMOTE and merge the PR with 'Create a merge commit', never squash or rebase.)"

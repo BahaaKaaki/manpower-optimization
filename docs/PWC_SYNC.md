@@ -8,7 +8,19 @@ Two GitHub repos hold this code:
 | `pwc-me-adv-strategyand/manpower-optimization` (PwC) | Takes personal `main` only through `scripts/pwc/sync-from-personal.sh`, run on the PwC machine. |
 
 The two began as separate git histories: the personal repo started from a snapshot on 2026-05-15.
-The first sync joins them, and every sync after that is an ordinary merge.
+The first sync joined them on 2026-11-09, and every sync since is an ordinary merge.
+
+## Remote names
+
+Same as consulting-agent, on every machine:
+
+| Remote | Points to |
+| --- | --- |
+| `origin` | the personal repo, `BahaaKaaki/manpower-optimization` |
+| `pwc` | the PwC repo, `pwc-me-adv-strategyand/manpower-optimization` |
+
+So `git fetch origin` brings in new work, and `git push pwc main` lands it on PwC. The sync script
+checks both URLs before it does anything and refuses if either remote points somewhere else.
 
 ## Rules
 
@@ -34,60 +46,45 @@ The first sync joins them, and every sync after that is an ordinary merge.
 
 ## On the PwC machine
 
-### First time
+### One-time remote rename
+
+The PwC checkout was first set up with `origin` = PwC and `bahaa` = personal. Rename once to match
+consulting-agent:
 
 ```bash
 cd ~/Developer/manpower-optimization
-git remote add bahaa https://github.com/BahaaKaaki/manpower-optimization.git   # skip if `git remote` lists bahaa
-git fetch bahaa
-
-# Same Manpower.xlsx change the personal repo made: file stays on disk, git stops tracking it
-git restore Manpower.xlsx 2>/dev/null || true   # puts it back on disk if it was deleted
-git show bahaa/main:.gitignore > .gitignore
-git diff .gitignore                             # should add only the two Manpower.xlsx lines
-git rm --cached -q --ignore-unmatch Manpower.xlsx
-git add .gitignore
-git commit -m "Stop tracking Manpower.xlsx; client data stays local"
-
-git status --untracked-files=no                 # must show no changes to tracked files
-bash <(git show bahaa/main:scripts/pwc/sync-from-personal.sh)
-python -m unittest discover -s tests
-git push origin main
+git remote rename origin pwc && git remote rename bahaa origin
+git remote -v      # origin = BahaaKaaki/manpower-optimization, pwc = pwc-me-adv-strategyand/manpower-optimization
+git branch -vv     # main tracks pwc/main
 ```
 
-The middle block makes the same change the personal repo made on 2026-11-09. Make it before the first
-sync. Otherwise `.gitignore` differs between the two sides and conflicts, and PwC keeps tracking the
-file, because the first merge keeps files that exist on only one side. If `git diff .gitignore`
-shows anything besides the two `Manpower.xlsx` lines, PwC changed `.gitignore` since 2026-11-09. In
-that case, run `git checkout .gitignore` and add the two lines by hand instead.
+`git remote rename` also moves each branch's upstream, so `main` keeps tracking the PwC repo, now
+called `pwc/main`. If you run the script before renaming, it stops and prints these same commands.
 
-The script sees that the histories are unrelated and joins them once, with
-`--allow-unrelated-histories`. With no shared history, every file that differs between the two sides
-conflicts on this first run. That is why the 2026-11-09 sync PR made personal `main` match PwC `main`
-(`1f776a2`) file for file. The only differences left are files that exist on the personal side alone:
-two status workbooks under `docs/`, this guide and the script.
-
-**Run the first sync before merging anything else in the personal repo that changes a file PwC also
-has.** If it still lists conflicts, `git diff origin/main bahaa/main -- <file>` shows both versions.
-Keep the personal one unless PwC has a fix the personal repo lacks. After this first run, conflicts
-only come from lines changed on both sides, as in any merge.
+The first sync is already done: on 2026-11-09, PwC `main` took the `Manpower.xlsx` untrack commit
+(`a2bb6d0`) and then the merge that joined the histories (`a4dee03`). A fresh clone of the PwC repo
+needs nothing else, apart from adding the personal remote:
+`git remote rename origin pwc && git remote add origin https://github.com/BahaaKaaki/manpower-optimization.git`.
 
 ### Every time
 
 ```bash
-git fetch bahaa
-bash <(git show bahaa/main:scripts/pwc/sync-from-personal.sh)
+git fetch origin
+bash <(git show origin/main:scripts/pwc/sync-from-personal.sh)
 python -m unittest discover -s tests
-git push origin main
+git push pwc main
 ```
 
-`bash <(git show bahaa/main:…)` runs the newest copy of the script straight from personal `main`, so
+`bash <(git show origin/main:…)` runs the newest copy of the script straight from personal `main`, so
 fixes to the script itself apply on the same run.
 
 ### If it stops on conflicts
 
-The script lists the conflicted files. Edit each one, `git add` it, then run the same command again.
-The second run finishes the merge commit. To give up instead, run `git merge --abort`.
+The script lists the conflicted files. To see both versions of one, run
+`git diff pwc/main origin/main -- <file>`. Keep the personal version unless PwC has a fix the personal
+repo lacks, in which case bring that fix to the personal repo too (rule 1). Edit each file, `git add` it,
+then run the same command again. The second run finishes the merge commit. To give up instead, run
+`git merge --abort`.
 
 ### If PwC `main` only accepts PRs
 
@@ -95,8 +92,8 @@ After the script finishes:
 
 ```bash
 git switch -c sync/personal-$(date +%Y%m%d)
-git push -u origin HEAD
-git switch main && git reset --hard origin/main
+git push -u pwc HEAD
+git switch main && git reset --hard pwc/main
 ```
 
 Open the PR on PwC and merge it with **Create a merge commit**. The next run fast-forwards `main` to
@@ -104,11 +101,14 @@ the merged result.
 
 ## What the script does
 
-1. Refuses if tracked files have uncommitted changes, unless it is finishing a merge it started.
-2. Adds the `bahaa` remote if it's missing, fetches both remotes, and fast-forwards `main` to `origin/main`.
-3. Merges personal `main` with `--no-ff`. On the first run only, it adds `--allow-unrelated-histories`.
-4. If `.github-disabled/` exists, replaces `.github/` with a copy of it, drops its `README.md` and marks
-   `*.sh` files executable.
-5. Stops if anything is still conflicted. Otherwise it commits
+1. Checks that `origin` points to the personal repo and `pwc` to the PwC repo. If not, it refuses, and
+   prints the rename commands when it finds the old `origin` = PwC, `bahaa` = personal layout.
+2. Refuses if tracked files have uncommitted changes, unless it is finishing a merge it started.
+3. Fetches `pwc` and `origin`, and fast-forwards `main` to `pwc/main`.
+4. Merges personal `main` (`origin/main`) with `--no-ff`. If the histories were ever unrelated again,
+   it would add `--allow-unrelated-histories` and say so. That only happened on the first sync.
+5. If `.github-disabled/` exists, replaces `.github/` with a copy of it, drops its `README.md` and marks
+   `*.sh` files executable, in git as well as on disk.
+6. Stops if anything is still conflicted. Otherwise it commits
    `sync: personal main <sha> into PwC main` and checks that `main` now contains that commit.
-6. Never pushes. Pushing stays a deliberate step.
+7. Never pushes. Pushing stays a deliberate step: `git push pwc main`.
