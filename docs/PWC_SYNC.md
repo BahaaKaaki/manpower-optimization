@@ -24,6 +24,9 @@ The first sync joins them, and every sync after that is an ordinary merge.
 3. **On PwC, merge sync PRs with "Create a merge commit".** Squash and rebase both cut the link
    between the histories, and the next sync then conflicts on every file changed since the last one.
    Personal-repo PRs can be squashed as usual.
+4. **Client data stays local.** `Manpower.xlsx` is real client payroll data. Git stopped tracking it on
+   2026-11-09, and `.gitignore` covers `**/Manpower.xlsx`. Keep your copy on disk and never force-add it.
+   Tests and fixtures use the samples under `docs/fixtures/`.
 
 ## On the PwC machine
 
@@ -31,15 +34,28 @@ The first sync joins them, and every sync after that is an ordinary merge.
 
 ```bash
 cd ~/Developer/manpower-optimization
-git status --untracked-files=no   # must show no changes to tracked files
 git remote add bahaa https://github.com/BahaaKaaki/manpower-optimization.git   # skip if `git remote` lists bahaa
 git fetch bahaa
+
+# Same Manpower.xlsx change the personal repo made: file stays on disk, git stops tracking it
+git restore Manpower.xlsx 2>/dev/null || true   # puts it back on disk if it was deleted
+git show bahaa/main:.gitignore > .gitignore
+git diff .gitignore                             # should add only the two Manpower.xlsx lines
+git rm --cached -q --ignore-unmatch Manpower.xlsx
+git add .gitignore
+git commit -m "Stop tracking Manpower.xlsx; client data stays local"
+
+git status --untracked-files=no                 # must show no changes to tracked files
 bash <(git show bahaa/main:scripts/pwc/sync-from-personal.sh)
+python -m unittest discover -s tests
+git push origin main
 ```
 
-The checkout copied on 2026-11-09 had `Manpower.xlsx` deleted but not committed. Either restore it
-(`git restore Manpower.xlsx`) or commit the removal before the first run, because the script refuses
-to start while tracked files have uncommitted changes.
+The middle block makes the same change the personal repo made on 2026-11-09. Make it before the first
+sync. Otherwise `.gitignore` differs between the two sides and conflicts, and PwC keeps tracking the
+file, because the first merge keeps files that exist on only one side. If `git diff .gitignore`
+shows anything besides the two `Manpower.xlsx` lines, PwC changed `.gitignore` since 2026-11-09. In
+that case, run `git checkout .gitignore` and add the two lines by hand instead.
 
 The script sees that the histories are unrelated and joins them once, with
 `--allow-unrelated-histories`. With no shared history, every file that differs between the two sides

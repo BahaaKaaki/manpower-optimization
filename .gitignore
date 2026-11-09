@@ -62,3 +62,5 @@ Desktop.ini
 .agents/
 skills-lock.json
 
+# Client payroll data: keep local, never commit (any folder)
+**/Manpower.xlsx
