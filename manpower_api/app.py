@@ -140,6 +140,8 @@ def _bu_configuration_from_json(payload: str | None) -> BUConfigurationPayload:
 
 
 class OptimizationSettingsRequest(BaseModel):
+    # The active BU's code, recorded in the export's Summary sheet.
+    bu_code: str | None = Field(default=None, max_length=60)
     enforce_saudization: bool = True
     saudization_rate: float = Field(default=0.30, ge=0, le=1)
     can_reduce_current_saudi: bool = False
@@ -674,7 +676,9 @@ def optimization_summary(results: dict[str, Any], metadata: dict[str, Any]) -> d
 @app.post("/optimization/run")
 def run(settings: OptimizationSettingsRequest) -> dict[str, Any]:
     processed = require_processed()
-    store.optimization_payload = run_optimization(processed, settings.to_settings())
+    run_settings = settings.to_settings()
+    run_settings.payroll_file = store.workbook_filename
+    store.optimization_payload = run_optimization(processed, run_settings)
     store.model_data = store.optimization_payload["data"]
     store.model_metadata = store.optimization_payload["metadata"]
     results = store.optimization_payload["results"]
@@ -685,6 +689,7 @@ def run(settings: OptimizationSettingsRequest) -> dict[str, Any]:
         "model_processing": dataframe_records(store.model_data),
         "audit": dataframe_records(store.optimization_payload["audit"]),
         "supplier_headroom": dataframe_records(store.optimization_payload["supplier_headroom"]),
+        "family_changes": dataframe_records(store.optimization_payload["family_changes"]),
     }
 
 
@@ -700,6 +705,11 @@ def optimization_results() -> Any:
         "model_processing": dataframe_records(store.optimization_payload["data"]),
         "audit": dataframe_records(store.optimization_payload["audit"]),
         "supplier_headroom": dataframe_records(store.optimization_payload["supplier_headroom"]),
+        "family_changes": (
+            dataframe_records(store.optimization_payload["family_changes"])
+            if "family_changes" in store.optimization_payload
+            else []
+        ),
     }
 
 
