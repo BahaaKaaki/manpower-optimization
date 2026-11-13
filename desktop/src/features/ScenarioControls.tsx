@@ -1,7 +1,9 @@
 import { Fragment, type ReactNode, useState } from "react";
 
+import { ExtraCostSummary, extraCostSubtitle } from "../components/ExtraCostSummary";
 import { SectionHeader } from "../components/SectionHeader";
-import type { FamilySummary, Settings } from "../types";
+import type { ExtraCostColumns, FamilySummary, Settings } from "../types";
+import { type SaudizationField, saudizationFieldLabel } from "../utils/saudization";
 
 function ToggleSwitch({
   checked,
@@ -218,6 +220,7 @@ function NumericTextInput({
 
 type AccordionId =
   | "saudization"
+  | "extra-costs"
   | "outsourced"
   | "protection"
   | "target"
@@ -310,6 +313,10 @@ type ScenarioControlsProps = {
   // column. When false the high-performer protection toggle is disabled and a
   // helper caption explains how to enable it.
   hasPerformanceColumn?: boolean;
+  // Families that get a "Saudization by Job Family" field, chosen in the BU configuration.
+  saudizationFields?: SaudizationField[];
+  // "Extra Cost ..." columns found in the uploaded payroll.
+  extraCostColumns?: ExtraCostColumns;
 };
 
 export function ScenarioControls({
@@ -317,6 +324,8 @@ export function ScenarioControls({
   onUpdate,
   families = [],
   hasPerformanceColumn = false,
+  saudizationFields = [],
+  extraCostColumns,
 }: ScenarioControlsProps) {
   // R23: all input accordions start closed so the user can scan the categories
   // before drilling in. Target mode still auto-expands the Target panel below.
@@ -350,6 +359,11 @@ export function ScenarioControls({
     ]),
   ).sort();
   const familyCurrentLookup = new Map(families.map((f) => [f.family_name, f.current_headcount]));
+  const payrollFamilyKeys = new Set(allFamilyNames.map((name) => name.trim().toLowerCase()));
+
+  function setFamilySaudizationRate(family: string, value: number) {
+    onUpdate("family_saudization_rates", { ...settings.family_saudization_rates, [family]: value });
+  }
 
   function setTargetHeadcount(family: string, value: number | null) {
     const next = { ...settings.target_headcounts };
@@ -439,32 +453,51 @@ export function ScenarioControls({
                 </FieldStack>
               </div>
               <div className="scenario-column">
-                <SubsectionLabel>B. Saudization by Job Family</SubsectionLabel>
+                <SubsectionLabel>
+                  B. Saudization by Job Family{" "}
+                  <InfoIcon title="Minimum share of Saudis among a family's in-house staff (outsourced workers don't count, as in Nitaqat). The families listed here are chosen in the BU configuration Excel, sheet 'Saudization by Family'." />
+                </SubsectionLabel>
                 <FieldStack>
-                  <NumberField
-                    label="Engineers"
-                    min={0}
-                    max={1}
-                    value={settings.engineer_saudization_rate}
-                    onChange={(value) => onUpdate("engineer_saudization_rate", value)}
-                  />
-                  <NumberField
-                    label="Sales"
-                    min={0}
-                    max={1}
-                    value={settings.sales_saudization_rate}
-                    onChange={(value) => onUpdate("sales_saudization_rate", value)}
-                  />
-                  <NumberField
-                    label="Management"
-                    min={0}
-                    max={1}
-                    value={settings.management_saudization_rate}
-                    onChange={(value) => onUpdate("management_saudization_rate", value)}
-                  />
+                  {saudizationFields.length === 0 ? (
+                    <p className="field-caption">
+                      No job families are selected for this Business Unit. Choose them in the BU
+                      configuration Excel, sheet <strong>Saudization by Family</strong> (Show in
+                      tool = Yes). Only the overall rate applies.
+                    </p>
+                  ) : (
+                    saudizationFields.map((field) => {
+                      const inPayroll =
+                        payrollFamilyKeys.size === 0 || payrollFamilyKeys.has(field.family.trim().toLowerCase());
+                      return (
+                        <NumberField
+                          key={field.family}
+                          label={saudizationFieldLabel(field.family)}
+                          hint={inPayroll ? undefined : "Not in this payroll, so it has no effect"}
+                          min={0}
+                          max={1}
+                          value={settings.family_saudization_rates[field.family] ?? field.defaultRate}
+                          onChange={(value) => setFamilySaudizationRate(field.family, value)}
+                        />
+                      );
+                    })
+                  )}
                 </FieldStack>
+                <p className="field-caption">
+                  Families shown here are set in the BU configuration Excel (sheet Saudization by
+                  Family). 0% = no minimum for that family; it still counts toward the overall rate.
+                </p>
               </div>
             </div>
+          </AccordionSection>
+
+          <AccordionSection
+            id="extra-costs"
+            title="Extra Cost Items"
+            subtitle={extraCostSubtitle(extraCostColumns)}
+            isOpen={openSections.has("extra-costs")}
+            onToggle={toggleSection}
+          >
+            <ExtraCostSummary columns={extraCostColumns} />
           </AccordionSection>
 
           <AccordionSection

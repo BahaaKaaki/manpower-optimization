@@ -1,8 +1,69 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable, Sequence
+
 import pandas as pd
 
-from manpower_app.utils import get_numeric_from_row, normalize_lookup_text, safe_numeric
+from manpower_app.utils import get_numeric_from_row, is_blank, normalize_lookup_text, safe_numeric
+
+
+# ── Generic / future cost items ──────────────────────────────────────────────
+# Any column in the Inhouse or Subcontractor sheet whose header starts with one of
+# these words is added to that employee's monthly cost, so CPC can bring in a new
+# cost (a levy, an allowance, a training budget...) without a code change. The
+# payroll template ships four empty placeholders named "Extra Cost 1".."Extra Cost 4";
+# users rename them ("Extra Cost - Levy 2027") or add more with the same prefix.
+EXTRA_COST_PREFIXES: tuple[str, ...] = ("extracost", "additionalcost", "futurecost", "genericcost")
+EXTRA_COST_TEMPLATE_COLUMNS: tuple[str, ...] = tuple(f"Extra Cost {n}" for n in range(1, 5))
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+
+
+def is_extra_cost_column(column) -> bool:
+    """True for headers like "Extra Cost 1", "Extra Cost - Levy 2027", "EXTRA_COST_3",
+    "Additional Cost: Training", "Future Cost 2" (case, spaces and punctuation ignored)."""
+    compact = _NON_ALNUM_RE.sub("", normalize_lookup_text(column))
+    return compact.startswith(EXTRA_COST_PREFIXES)
+
+
+def detect_extra_cost_columns(columns: Iterable) -> list:
+    """Extra cost columns in sheet order."""
+    return [column for column in columns if is_extra_cost_column(column)]
+
+
+def extra_cost_amount(row, extra_cost_columns: Sequence = ()) -> float:
+    """Sum of the row's extra cost cells (monthly SAR). Blank or non-numeric cells count as 0;
+    negative values are kept so a recurring credit (e.g. a wage subsidy) lowers the cost."""
+    return sum(safe_numeric(row.get(column)) for column in extra_cost_columns)
+
+
+def _is_non_numeric(value) -> bool:
+    if is_blank(value):
+        return False
+    if isinstance(value, (int, float)):
+        return False
+    try:
+        float(str(value).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return True
+    return False
+
+
+def summarize_extra_cost_columns(df: pd.DataFrame, extra_cost_columns: Sequence) -> list[dict]:
+    """Per extra cost column: how many employees carry a value, the monthly total, and how
+    many cells could not be read as numbers (those count as 0). Shown after upload so the
+    user can confirm the tool picked up exactly the costs they added."""
+    summary = []
+    for column in extra_cost_columns:
+        values = df[column] if column in df.columns else pd.Series(dtype="float64")
+        numeric = values.apply(safe_numeric) if len(values) else pd.Series(dtype="float64")
+        summary.append({
+            "column": str(column).strip(),
+            "employees_with_value": int((numeric != 0).sum()),
+            "monthly_total": float(numeric.sum()),
+            "non_numeric_cells": int(values.apply(_is_non_numeric).sum()) if len(values) else 0,
+        })
+    return summary
 
 
 def get_insurance_cost(sponsor):
@@ -16,8 +77,13 @@ def get_insurance_cost(sponsor):
     return 38
 
 
-def calculate_outsource_employee_cost(row, service_fee_column=None, negotiated_service_margin=False):
-    cost = calculate_outsource_base_employee_cost(row)
+def calculate_outsource_employee_cost(
+    row,
+    service_fee_column=None,
+    negotiated_service_margin=False,
+    extra_cost_columns: Sequence = (),
+):
+    cost = calculate_outsource_base_employee_cost(row, extra_cost_columns=extra_cost_columns)
 
     insurance_cost = get_numeric_from_row(
         row,
@@ -38,7 +104,9 @@ def calculate_outsource_employee_cost(row, service_fee_column=None, negotiated_s
     return cost
 
 
-def calculate_outsource_base_employee_cost(row):
+def calculate_outsource_base_employee_cost(row, extra_cost_columns: Sequence = ()):
+    """Outsourced cost before insurance and service margin. Extra cost columns are part of
+    the base, so they still apply when the user switches to negotiated rates."""
     return sum(
         get_numeric_from_row(row, [column])
         for column in [
@@ -51,11 +119,11 @@ def calculate_outsource_base_employee_cost(row):
             "Government Fees",
             "E.O.S monthly",
         ]
-    )
+    ) + extra_cost_amount(row, extra_cost_columns)
 
 
-def calculate_inhouse_fully_loaded_employee_cost(row):
-    cost = sum(
+def calculate_inhouse_fully_loaded_employee_cost(row, extra_cost_columns: Sequence = ()):
+    cost = extra_cost_amount(row, extra_cost_columns) + sum(
         get_numeric_from_row(row, candidates)
         for candidates in [
             ["Value O.T (SAR)", "Value O.T", "O.T Value"],

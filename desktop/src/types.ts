@@ -49,9 +49,10 @@ export type Settings = {
   negotiated_service_margin: number;
   protect_tenured_inhouse: boolean;
   tenure_threshold_years: number;
-  engineer_saudization_rate: number;
-  sales_saudization_rate: number;
-  management_saudization_rate: number;
+  // Per-family Saudization minimums {job family: 0-1}. Which families get a field comes
+  // from the BU configuration Excel ("Saudization by Family" sheet); see
+  // utils/saudization.ts. Replaces the three fixed Engineer / Sales / Management rates.
+  family_saudization_rates: Record<string, number>;
   protect_high_performers: boolean;
   high_performer_threshold: number;
   saudi_cost_premium: number;
@@ -72,6 +73,19 @@ export type FamilySummary = {
   outsourceability: string;
 };
 
+// One "Extra Cost ..." column found in the uploaded payroll (generic / future cost item).
+export type ExtraCostColumn = {
+  column: string;
+  employees_with_value: number;
+  monthly_total: number;
+  non_numeric_cells: number;
+};
+
+export type ExtraCostColumns = {
+  inhouse: ExtraCostColumn[];
+  subcontractor: ExtraCostColumn[];
+};
+
 export type UploadResponse = {
   filename: string;
   job_family_count: number;
@@ -88,6 +102,7 @@ export type UploadResponse = {
   // target-mode activity inputs. Keyed family -> activity -> count.
   family_activity_breakdown?: Record<string, Record<string, number>>;
   families?: FamilySummary[];
+  extra_cost_columns?: ExtraCostColumns;
 };
 
 export type OptimizationSummary = {
@@ -117,6 +132,7 @@ export type OptimizationMetadata = {
   final_scenario_label?: string;
   tenure_constraint_active?: boolean;
   risk_formula?: string;
+  extra_cost_columns?: { inhouse: string[]; subcontractor: string[] };
 };
 
 export type OptimizationResponse = {
@@ -171,7 +187,12 @@ export type BUConfiguration = {
   // Cost assumptions (back to BU layer this MR)
   saudi_cost_premium: number | null;
   outsource_cost_discount: number | null;
+  // "Saudization by Family" sheet: families that get a Saudization field on the Inputs
+  // screen, in order, with their starting minimum. Missing/null = the default three.
+  saudization_families?: SaudizationFamily[] | null;
 };
+
+export type SaudizationFamily = { family: string; rate: number };
 export type DetailTab = "insights" | "families" | "target" | "audit";
 
 export type AssumptionsCatalog = {

@@ -30,6 +30,7 @@ from typing import Any
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.worksheet.datavalidation import DataValidation
 
 from manpower_app.mappings import (
     ACTIVITY_MAPPING,
@@ -76,6 +77,13 @@ class BUConfigurationPayload:
     saudi_cost_premium: float | None = None
     outsource_cost_discount: float | None = None
 
+    # Saudization by Job Family: the families that get their own Saudization field on the
+    # Inputs screen, in display order, each with its starting minimum (0-1):
+    # [{"family": "Engineer", "rate": 0.25}, ...]. None = the workbook had no
+    # "Saudization by Family" sheet, so the tool shows its default three
+    # (Engineer / Representative / Management).
+    saudization_families: list[dict[str, Any]] | None = None
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "profession_mapping": dict(self.profession_mapping),
@@ -86,6 +94,11 @@ class BUConfigurationPayload:
             "driver_overrides": {k: list(v) for k, v in self.driver_overrides.items()},
             "saudi_cost_premium": self.saudi_cost_premium,
             "outsource_cost_discount": self.outsource_cost_discount,
+            "saudization_families": (
+                [dict(entry) for entry in self.saudization_families]
+                if self.saudization_families is not None
+                else None
+            ),
         }
 
     @classmethod
@@ -102,6 +115,7 @@ class BUConfigurationPayload:
             },
             saudi_cost_premium=payload.get("saudi_cost_premium"),
             outsource_cost_discount=payload.get("outsource_cost_discount"),
+            saudization_families=_saudization_families_from_payload(payload.get("saudization_families")),
         )
 
     def is_empty(self) -> bool:
@@ -114,7 +128,39 @@ class BUConfigurationPayload:
             and not self.driver_overrides
             and self.saudi_cost_premium is None
             and self.outsource_cost_discount is None
+            and self.saudization_families is None
         )
+
+
+# Saudization fields shown when a configuration has no "Saudization by Family" sheet:
+# the three families that had fixed inputs before the list became configurable.
+DEFAULT_SAUDIZATION_FAMILIES: tuple[tuple[str, float], ...] = (
+    ("Engineer", 0.25),
+    ("Representative", 0.60),
+    ("Management", 0.35),
+)
+SAUDIZATION_SHEET = "Saudization by Family"
+_YES_VALUES = {"yes", "y", "true", "1", "x", "✓", "show"}
+_NO_VALUES = {"", "no", "n", "false", "0", "hide", "-"}
+
+
+def _saudization_families_from_payload(raw: Any) -> list[dict[str, Any]] | None:
+    """Tolerant decode of the JSON list (persisted by the desktop app)."""
+    if raw is None or not isinstance(raw, list):
+        return None
+    entries: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        family = str(item.get("family") or "").strip()
+        if not family:
+            continue
+        try:
+            rate = float(item.get("rate") or 0.0)
+        except (TypeError, ValueError):
+            rate = 0.0
+        entries.append({"family": family, "rate": max(0.0, min(1.0, rate))})
+    return entries
 
 
 def build_workbook(
@@ -135,6 +181,7 @@ def build_workbook(
     _build_ratios_sheet(wb.create_sheet("Ratios"), config)
     _build_drivers_sheet(wb.create_sheet("Drivers"), config)
     _build_cost_assumptions_sheet(wb.create_sheet("Cost Assumptions"), config)
+    _build_saudization_sheet(wb.create_sheet(SAUDIZATION_SHEET), config)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -178,6 +225,11 @@ def parse_workbook(source: bytes | io.BytesIO) -> tuple[BUConfigurationPayload, 
         _parse_cost_assumptions(wb["Cost Assumptions"], config, errors)
     elif "Engine Knobs" in wb.sheetnames:
         _parse_cost_assumptions(wb["Engine Knobs"], config, errors)
+
+    # Optional: which families get their own Saudization field on the Inputs screen.
+    # Parsed last so the Job Families sheet above is available to validate names.
+    if SAUDIZATION_SHEET in wb.sheetnames:
+        _parse_saudization(wb[SAUDIZATION_SHEET], config, errors)
 
     return config, errors
 
@@ -231,7 +283,10 @@ def _build_readme_sheet(ws, bu_code: str, bu_name: str | None, is_empty: bool):
             "4) Ratios. Set the max supervisor:worker ratio for each supervisor family.\n"
             "5) Drivers. List which (Activity, Profession) pairs count toward each "
             "supervisor.\n"
-            "6) Cost Assumptions. Saudi pay premium + outsource cost discount.\n\n"
+            "6) Cost Assumptions. Saudi pay premium + outsource cost discount.\n"
+            "7) Saudization by Family. Set Show in tool = Yes for each job family that "
+            "needs its own Saudization field on the Inputs screen, with its starting "
+            "minimum (e.g. 25%).\n\n"
             "Anything left blank falls back to the tool's defaults at engine time. The "
             "Job Families sheet includes a side reference of the canonical family names "
             "and their default outsourceability so you know which families to route your "
@@ -459,6 +514,74 @@ def _build_cost_assumptions_sheet(ws, config: BUConfigurationPayload):
     ws.column_dimensions["C"].width = 100
 
 
+def _normalize_family_name(value: str) -> str:
+    return " ".join(str(value).split()).lower()
+
+
+def _known_job_families(config: BUConfigurationPayload) -> list[str]:
+    """Canonical families plus any family this BU's Job Families sheet routes payroll to."""
+    names = {str(name).strip() for name in OUTSOURCEABILITY_RULES}
+    names |= {str(name).strip() for name in config.job_family_mapping.values() if str(name).strip()}
+    names |= {str(name).strip() for name in config.outsourceability_overrides if str(name).strip()}
+    return sorted(names, key=str.lower)
+
+
+def _build_saudization_sheet(ws, config: BUConfigurationPayload):
+    """Job Family | Show in tool | Minimum Saudization.
+
+    Shown families come first (their order is the order on the Inputs screen); every other
+    known family follows with Show = No so CPC can switch any of them on without typing
+    names. A configuration without this list shows the tool's default three as Yes."""
+    ws.append(["Job Family", "Show in tool", "Minimum Saudization"])
+    _style_header_row(ws)
+
+    shown = (
+        config.saudization_families
+        if config.saudization_families is not None
+        else [{"family": family, "rate": rate} for family, rate in DEFAULT_SAUDIZATION_FAMILIES]
+    )
+    shown_keys: set[str] = set()
+    for entry in shown:
+        ws.append([entry["family"], "Yes", float(entry.get("rate") or 0.0)])
+        shown_keys.add(_normalize_family_name(entry["family"]))
+    for family in _known_job_families(config):
+        if _normalize_family_name(family) not in shown_keys:
+            ws.append([family, "No", None])
+
+    # Room for families the user adds at the bottom: same dropdown + percent format.
+    last_row = ws.max_row + 50
+    for (cell,) in ws.iter_rows(min_row=2, max_row=last_row, min_col=3, max_col=3):
+        cell.number_format = "0%"
+    show_dropdown = DataValidation(type="list", formula1='"Yes,No"', allow_blank=True)
+    show_dropdown.error = "Choose Yes or No."
+    show_dropdown.errorTitle = "Show in tool"
+    ws.add_data_validation(show_dropdown)
+    show_dropdown.add(f"B2:B{last_row}")
+    ws.freeze_panes = "A2"
+
+    ws.column_dimensions["A"].width = 30
+    ws.column_dimensions["B"].width = 16
+    ws.column_dimensions["C"].width = 22
+    ws["E1"] = (
+        "Saudization by Job Family: choose which families get their own field on the "
+        "tool's Inputs screen.\n\n"
+        "1) Show in tool = Yes adds a field for that family (No = no field, no family rule).\n"
+        "2) Minimum Saudization = the starting value of that field, e.g. 25% means at least "
+        "a quarter of the family's in-house staff must be Saudi. Users can still change it "
+        "in the tool for each scenario.\n"
+        "3) Blank or 0% = the field is shown but starts with no minimum.\n"
+        "4) Families shown here appear in this order on the Inputs screen.\n"
+        "5) Every family, shown or not, still counts toward the overall Saudization rate.\n\n"
+        "To add a family that is not listed, type its name in a new row. It must match a "
+        "job family from the Job Families sheet."
+    )
+    ws["E1"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws["E1"].font = _INSTRUCTION_FONT
+    ws.merge_cells("E1:F18")
+    ws.column_dimensions["E"].width = 60
+    ws.column_dimensions["F"].width = 20
+
+
 # ──────────────────────────────────────────────────────────────────────────
 # Helpers — parsing each sheet
 
@@ -622,3 +745,81 @@ def _parse_cost_assumptions(ws, config: BUConfigurationPayload, errors: list[str
             config.outsource_cost_discount = value
         else:
             errors.append(f"Cost Assumptions: unknown knob '{key}' (typo?)")
+
+
+def _parse_saudization_rate(value: Any) -> tuple[float, str | None]:
+    """Accepts 25%, 0.25 or 25 (all mean 25%). Blank = 0. Returns (rate 0-1, problem)."""
+    if value is None:
+        return 0.0, None
+    percent_given = False
+    if isinstance(value, bool):
+        return 0.0, f"minimum must be a percentage like 25% (got '{value}')"
+    if isinstance(value, (int, float)):
+        number = float(value)
+    else:
+        text = str(value).strip()
+        if not text:
+            return 0.0, None
+        percent_given = text.endswith("%")
+        try:
+            number = float(text.rstrip("%").strip())
+        except ValueError:
+            return 0.0, f"minimum must be a percentage like 25% (got '{value}')"
+        if percent_given:
+            number /= 100
+    if not percent_given and number > 1:
+        number /= 100  # typed 25 in a cell without percent format
+    if number < 0 or number > 1:
+        return 0.0, f"minimum must be between 0% and 100% (got '{value}')"
+    return number, None
+
+
+def _parse_saudization(ws, config: BUConfigurationPayload, errors: list[str]):
+    """Saudization by Family: rows with Show in tool = Yes become fields on the Inputs
+    screen, in sheet order. Rows set to No are ignored (no field, no family rule)."""
+    known = {_normalize_family_name(name): name for name in _known_job_families(config)}
+    entries: list[dict[str, Any]] = []
+    seen: dict[str, float] = {}
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        family = _cell_text(row[0] if len(row) > 0 else "")
+        if not family or _is_example_value(family):
+            continue
+        show_raw = row[1] if len(row) > 1 else None
+        if isinstance(show_raw, bool):
+            show = show_raw
+        else:
+            show_text = _cell_text(show_raw).lower()
+            if show_text in _YES_VALUES:
+                show = True
+            elif show_text in _NO_VALUES:
+                show = False
+            else:
+                errors.append(
+                    f"Saudization by Family: 'Show in tool' for '{family}' must be Yes or No "
+                    f"(got '{show_raw}')"
+                )
+                continue
+        if not show:
+            continue
+        canonical = known.get(_normalize_family_name(family))
+        if canonical is None:
+            errors.append(
+                f"Saudization by Family: unknown job family '{family}' (typo?). Use a name "
+                "from the Job Families sheet."
+            )
+            continue
+        rate, problem = _parse_saudization_rate(row[2] if len(row) > 2 else None)
+        if problem:
+            errors.append(f"Saudization by Family: '{family}' {problem}")
+            continue
+        key = _normalize_family_name(canonical)
+        if key in seen:
+            if abs(seen[key] - rate) > 1e-9:
+                errors.append(
+                    f"Saudization by Family: '{canonical}' is listed twice with different "
+                    "minimums. Keep one row per family."
+                )
+            continue
+        seen[key] = rate
+        entries.append({"family": canonical, "rate": rate})
+    config.saudization_families = entries

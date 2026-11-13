@@ -15,6 +15,7 @@ export default defineConfig({
     proxy: {
       // Same paths the React client calls with `VITE_API_BASE` unset in dev (same-origin relative URLs).
       "/health": { target: API_TARGET, changeOrigin: true },
+      "/auth": { target: API_TARGET, changeOrigin: true },
       "/assumptions": { target: API_TARGET, changeOrigin: true },
       "/workbooks": { target: API_TARGET, changeOrigin: true },
       "/model": { target: API_TARGET, changeOrigin: true },

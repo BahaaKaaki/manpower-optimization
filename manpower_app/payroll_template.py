@@ -1,0 +1,127 @@
+"""Blank payroll workbook (the "Manpower.xlsx" input) that the Upload screen offers for download.
+
+It lists every column the tool reads, so CPC can check an ERP export against it, and ships
+four empty "Extra Cost" columns per sheet for generic / future cost items: anything typed
+there is added to the employee's monthly cost (see ``manpower_app.costs``).
+"""
+
+from __future__ import annotations
+
+import io
+
+import openpyxl
+from openpyxl.comments import Comment
+from openpyxl.styles import Alignment, Font, PatternFill
+
+from manpower_app.costs import EXTRA_COST_TEMPLATE_COLUMNS
+from manpower_app.pipeline import REQUIRED_INHOUSE_COLUMNS, REQUIRED_SUBCONTRACTOR_COLUMNS
+
+# Monthly SAR per employee. Header spellings match what the cost engine looks up.
+INHOUSE_COST_COLUMNS = [
+    "Basic", "Housing Paid", "Housing Unpaid", "Tickt Paid", "Tickt Unpaid",
+    "Trans Paid", "Trans.Unpaid", "Medical Paid", "Med.Unpaid", "Vac. Paid", "Vac. Unpaid",
+    "EOS Paid", "EOS Unpaid", "CO Social", "Food Paid", "Food Unpaid", "Iqama",
+    "Paid Before", "Bonus", "Other Paid", "Other Accrude", "Tel. Accrued", "Tel. Paid",
+    "Value O.T (SAR)",
+]
+INHOUSE_OPTIONAL_COLUMNS = ["Hire Date", "Manpower Performance"]
+SUBCONTRACTOR_COST_COLUMNS = [
+    "Housing Paid", "Trans Paid", "Food", "Gosi", "Value O.T (SAR)", "Government Fees",
+    "E.O.S monthly", "Insurance Costs", "Service Margin",
+]
+SUBCONTRACTOR_OPTIONAL_COLUMNS = ["Hire Date", "Sponser"]
+
+_REQUIRED_FILL = PatternFill(start_color="336B24", end_color="336B24", fill_type="solid")
+_COST_FILL = PatternFill(start_color="3F4A57", end_color="3F4A57", fill_type="solid")
+_OPTIONAL_FILL = PatternFill(start_color="7C8799", end_color="7C8799", fill_type="solid")
+_EXTRA_FILL = PatternFill(start_color="C27803", end_color="C27803", fill_type="solid")
+_HEADER_FONT = Font(bold=True, color="FFFFFF")
+_NOTE_FONT = Font(italic=True, color="475264")
+
+_EXTRA_COST_COMMENT = (
+    "Generic / future cost item, monthly SAR per employee. Rename it to say what it is "
+    "(e.g. 'Extra Cost - Levy 2027'); keep the words 'Extra Cost' at the start. Blank = 0. "
+    "Add more columns the same way."
+)
+
+
+def _write_sheet(ws, groups: list[tuple[list[str], PatternFill]]) -> None:
+    headers: list[str] = []
+    fills: list[PatternFill] = []
+    for names, fill in groups:
+        for name in names:
+            if name not in headers:
+                headers.append(name)
+                fills.append(fill)
+    ws.append(headers)
+    for index, (cell, fill) in enumerate(zip(ws[1], fills), start=1):
+        cell.fill = fill
+        cell.font = _HEADER_FONT
+        cell.alignment = Alignment(vertical="center", horizontal="left")
+        ws.column_dimensions[cell.column_letter].width = max(12, len(str(cell.value)) + 4)
+        if str(cell.value).startswith("Extra Cost"):
+            cell.comment = Comment(_EXTRA_COST_COMMENT, "Manpower Optimization")
+    ws.freeze_panes = "A2"
+
+
+def build_payroll_template() -> bytes:
+    wb = openpyxl.Workbook()
+
+    readme = wb.active
+    readme.title = "README"
+    lines = [
+        ("Manpower payroll template", Font(bold=True, size=14)),
+        ("", None),
+        ("One workbook, two sheets: Inhouse (employees) and Subcontractor (outsourced workers). "
+         "One row per person. All amounts are monthly SAR per person.", _NOTE_FONT),
+        ("", None),
+        ("Green headers are required. The upload stops if one is missing.", _NOTE_FONT),
+        ("Dark headers are the cost items the tool adds up. Missing ones count as 0, so keep the "
+         "names exactly as written.", _NOTE_FONT),
+        ("Grey headers are optional: Hire Date enables tenure protection, Manpower Performance (1-5) "
+         "enables high-performer protection, Sponser sets the default insurance cost.", _NOTE_FONT),
+        ("Nationality must say Saudi for Saudi employees.", _NOTE_FONT),
+        ("", None),
+        ("Generic / future cost items (orange headers)", Font(bold=True)),
+        ("Each sheet has four empty columns: Extra Cost 1 to Extra Cost 4. Use them for any cost the "
+         "ERP export does not have yet: a new levy, an allowance, a training budget.", _NOTE_FONT),
+        ("- Rename a column to say what it is, keeping 'Extra Cost' at the start, e.g. "
+         "'Extra Cost - Levy 2027'.", _NOTE_FONT),
+        ("- Need more? Add columns that start with 'Extra Cost'. There is no limit.", _NOTE_FONT),
+        ("- Enter monthly SAR per person. Blank = 0. A negative amount (e.g. a wage subsidy) "
+         "lowers the cost.", _NOTE_FONT),
+        ("- Every Extra Cost column is added to the person's cost, in-house or outsourced. After "
+         "upload the tool lists each column it found with its monthly total, so you can check it.", _NOTE_FONT),
+        ("", None),
+        ("Your own extra columns (names, IDs, departments...) can stay; the tool ignores columns it "
+         "does not use.", _NOTE_FONT),
+    ]
+    for row, (text, font) in enumerate(lines, start=1):
+        cell = readme.cell(row=row, column=1, value=text or None)
+        if font is not None:
+            cell.font = font
+        cell.alignment = Alignment(wrap_text=True, vertical="top")
+    readme.column_dimensions["A"].width = 110
+
+    _write_sheet(
+        wb.create_sheet("Inhouse"),
+        [
+            (REQUIRED_INHOUSE_COLUMNS, _REQUIRED_FILL),
+            (INHOUSE_OPTIONAL_COLUMNS, _OPTIONAL_FILL),
+            (INHOUSE_COST_COLUMNS, _COST_FILL),
+            (list(EXTRA_COST_TEMPLATE_COLUMNS), _EXTRA_FILL),
+        ],
+    )
+    _write_sheet(
+        wb.create_sheet("Subcontractor"),
+        [
+            (REQUIRED_SUBCONTRACTOR_COLUMNS, _REQUIRED_FILL),
+            (SUBCONTRACTOR_OPTIONAL_COLUMNS, _OPTIONAL_FILL),
+            (SUBCONTRACTOR_COST_COLUMNS, _COST_FILL),
+            (list(EXTRA_COST_TEMPLATE_COLUMNS), _EXTRA_FILL),
+        ],
+    )
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()

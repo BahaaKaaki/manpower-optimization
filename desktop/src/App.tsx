@@ -3,8 +3,13 @@ import { ChangeEvent, DragEvent, useEffect, useMemo, useRef, useState } from "re
 import {
   calculateTargetSplit as calculateTargetSplitRequest,
   checkHealth,
+  checkSession,
+  downloadPayrollTemplate,
+  downloadResults as downloadResultsRequest,
+  hasSessionToken,
   initApiBase,
-  resultsExportUrl,
+  logout,
+  onUnauthorized,
   restoreResults,
   runOptimization as runOptimizationRequest,
   uploadWorkbook as uploadWorkbookRequest,
@@ -12,6 +17,7 @@ import {
 import { AppShell, type StageBadge } from "./features/AppShell";
 import { AssumptionsPanel } from "./features/AssumptionsPanel";
 import { BUConfigurationPanel } from "./features/BUConfigurationPanel";
+import { LockScreen } from "./features/LockScreen";
 import { UserGuide } from "./features/UserGuide";
 import { BUSelectionWorkspace, BUSINESS_UNITS } from "./features/BUSelectionWorkspace";
 import { HomePage } from "./features/HomePage";
@@ -32,16 +38,32 @@ import type {
   UnmappedPair,
   UploadResponse,
 } from "./types";
+import {
+  DEFAULT_SAUDIZATION_FIELDS,
+  type SaudizationField,
+  defaultSaudizationRates,
+  effectiveSaudizationRates,
+  saudizationFieldsFromConfig,
+  saudizationFieldsSignature,
+} from "./utils/saudization";
 
 async function mergeActiveBUConfiguration(
   settings: Settings,
   activeBU: BusinessUnitCode | null,
 ): Promise<Settings> {
-  if (!activeBU) return settings;
-  const config = await persistGet<BUConfiguration | null>(`bu:${activeBU}:configuration`, null);
-  if (!config) return settings;
+  const config = activeBU
+    ? await persistGet<BUConfiguration | null>(`bu:${activeBU}:configuration`, null)
+    : null;
+  // Saudization by Job Family: send exactly the families this BU's configuration shows,
+  // with the values on screen (or the configured starting value if untouched).
+  const familySaudizationRates = effectiveSaudizationRates(
+    saudizationFieldsFromConfig(config),
+    settings.family_saudization_rates,
+  );
+  if (!config) return { ...settings, family_saudization_rates: familySaudizationRates };
   return {
     ...settings,
+    family_saudization_rates: familySaudizationRates,
     saudi_cost_premium: config.saudi_cost_premium ?? settings.saudi_cost_premium,
     outsource_cost_discount:
       config.outsource_cost_discount !== undefined && config.outsource_cost_discount !== null
@@ -77,9 +99,7 @@ const defaultSettings: Settings = {
   negotiated_service_margin: 0,
   protect_tenured_inhouse: false,
   tenure_threshold_years: 5,
-  engineer_saudization_rate: 0.25,
-  sales_saudization_rate: 0.6,
-  management_saudization_rate: 0.35,
+  family_saudization_rates: defaultSaudizationRates(DEFAULT_SAUDIZATION_FIELDS),
   protect_high_performers: false,
   high_performer_threshold: 4.0,
   saudi_cost_premium: 1.1,
@@ -99,6 +119,8 @@ function isDebugEnabled(): boolean {
 
 export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // App password: nothing but the lock screen renders until the engine accepts it.
+  const [locked, setLocked] = useState(true);
   const [apiReady, setApiReady] = useState(false);
   const [status, setStatus] = useState("Starting engine...");
   const [error, setError] = useState<string | null>(null);
@@ -125,6 +147,18 @@ export default function App() {
   // card instead of the drop zone. Polled when activeBU changes and after
   // the Configuration panel closes (the user may have just uploaded a config).
   const [isBUConfigured, setIsBUConfigured] = useState<boolean>(false);
+  // Fields of the "Saudization by Job Family" block, chosen by the active BU's configuration.
+  const [saudizationFields, setSaudizationFields] = useState<SaudizationField[]>(DEFAULT_SAUDIZATION_FIELDS);
+  const appliedSaudizationSignature = useRef(saudizationFieldsSignature(DEFAULT_SAUDIZATION_FIELDS));
+
+  // Any 401 from the engine (session expired, engine restarted) brings the lock back.
+  useEffect(() => {
+    onUnauthorized(() => {
+      setLocked(true);
+      setStatus("Session ended - enter the password again");
+    });
+    return () => onUnauthorized(null);
+  }, []);
 
   // Hydrate persisted custom_families on boot. Until the persistence layer reports back,
   // settings.custom_families is empty (the default). After hydration, any prior session's
@@ -169,6 +203,15 @@ export default function App() {
     }
     void persistGet<BUConfiguration | null>(`bu:${activeBU}:configuration`, null).then((stored) => {
       if (cancelled) return;
+      // The configuration decides which Saudization fields show. Reset their values only
+      // when the list itself changed, so closing the panel doesn't wipe on-screen edits.
+      const fields = saudizationFieldsFromConfig(stored);
+      const signature = saudizationFieldsSignature(fields);
+      if (signature !== appliedSaudizationSignature.current) {
+        appliedSaudizationSignature.current = signature;
+        setSaudizationFields(fields);
+        setSettings((current) => ({ ...current, family_saudization_rates: defaultSaudizationRates(fields) }));
+      }
       const configured = Boolean(
         stored &&
           ((stored.profession_mapping && Object.keys(stored.profession_mapping).length > 0) ||
@@ -290,7 +333,19 @@ export default function App() {
           setApiReady(true);
           setStatus("Ready");
           window.clearInterval(timer);
-          void restoreExistingResults();
+          // A reload of the web build keeps its session token; reuse it if still valid.
+          let resumed = false;
+          if (hasSessionToken()) {
+            try {
+              resumed = await checkSession();
+            } catch {
+              resumed = false; // stay on the password screen; the engine itself is up
+            }
+          }
+          if (resumed && !cancelled) {
+            setLocked(false);
+            void restoreExistingResults();
+          }
         }
       } catch (caught) {
         if (cancelled) return;
@@ -303,6 +358,18 @@ export default function App() {
       window.clearInterval(timer);
     };
   }, []);
+
+  function handleUnlocked() {
+    setLocked(false);
+    setStatus("Ready");
+    void restoreExistingResults();
+  }
+
+  async function lockApp() {
+    await logout();
+    setLocked(true);
+    setStatus("Locked");
+  }
 
   async function restoreExistingResults() {
     try {
@@ -441,10 +508,18 @@ export default function App() {
 
   async function downloadResults() {
     try {
-      window.location.href = await resultsExportUrl();
+      await downloadResultsRequest();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
       setStatus("Export failed");
+    }
+  }
+
+  async function downloadTemplate() {
+    try {
+      await downloadPayrollTemplate();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
     }
   }
 
@@ -464,6 +539,14 @@ export default function App() {
     setActiveStage(target);
   }
 
+  if (locked) {
+    return (
+      <div className="layout-root layout-root--home">
+        <LockScreen apiReady={apiReady} status={status} onUnlocked={handleUnlocked} />
+      </div>
+    );
+  }
+
   return (
     <>
     <AppShell
@@ -477,6 +560,7 @@ export default function App() {
       onResumeResults={restorePreviousScenario}
       onDownload={optimization ? () => void downloadResults() : undefined}
       onOpenGuide={() => setGuideOpen(true)}
+      onLock={() => void lockApp()}
       onNavigate={handleNavigate}
     >
       {error ? (
@@ -545,6 +629,7 @@ export default function App() {
               onRestoreResults={restorePreviousScenario}
               debugEnabled={debugEnabled}
               unmappedPairs={unmappedPairs}
+              onDownloadTemplate={() => void downloadTemplate()}
               activeBUName={activeBU ? (BUSINESS_UNITS.find((b) => b.code === activeBU)?.name ?? activeBU) : null}
               isBUConfigured={isBUConfigured}
               onOpenBUConfiguration={() => {
@@ -562,6 +647,8 @@ export default function App() {
               onUpdate={updateSetting}
               families={uploadInfo.families ?? []}
               hasPerformanceColumn={uploadInfo.has_performance_column ?? false}
+              saudizationFields={saudizationFields}
+              extraCostColumns={uploadInfo.extra_cost_columns}
             />
           ) : null}
 

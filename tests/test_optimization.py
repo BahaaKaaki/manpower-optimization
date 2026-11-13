@@ -1153,7 +1153,7 @@ class BUConfigurationExcelRoundTripTests(unittest.TestCase):
         self.assertTrue(any("Quarries Foreman" in e and "1:N" in e for e in errors))
 
     def test_starter_workbook_for_empty_bu_is_skeleton_with_examples_only(self):
-        """Starter workbook for a fresh BU (UAAC, FAST, etc.) is a SKELETON: 7
+        """Starter workbook for a fresh BU (UAAC, FAST, etc.) is a SKELETON: 8
         sheets, all present, but EVERY mapping sheet contains only italic
         (example) rows + instructions — NOT pre-filled with MGIC's data. This
         applies uniformly to Profession Mapping, Activity Mapping, Job Families,
@@ -1174,6 +1174,7 @@ class BUConfigurationExcelRoundTripTests(unittest.TestCase):
                 "Ratios",
                 "Drivers",
                 "Cost Assumptions",
+                "Saudization by Family",
             ],
         )
 
@@ -1879,8 +1880,11 @@ class ApiSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from fastapi.testclient import TestClient
+        from manpower_api import auth
         from manpower_api.app import app, store
         cls.client = TestClient(app)
+        # Every data route needs a session token (the app password screen gets one).
+        cls.client.headers.update({"Authorization": f"Bearer {auth.issue_token()}"})
         # Reset the cached AppStore between test classes so workbook state doesn't leak.
         store.processed = None
         store.workbook_bytes = None
@@ -1905,7 +1909,7 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertIn("Engineer", body["outsourceability"])
         self.assertIn("Quarries Foreman", body["max_ratios"])
 
-    def test_bu_configuration_template_returns_xlsx_with_seven_sheets(self):
+    def test_bu_configuration_template_returns_xlsx_with_eight_sheets(self):
         r = self.client.get("/bu/configuration/template?bu_code=MGIC")
         self.assertEqual(r.status_code, 200)
         self.assertIn("spreadsheetml", r.headers["content-type"])
@@ -1922,6 +1926,7 @@ class ApiSmokeTests(unittest.TestCase):
                 "Ratios",
                 "Drivers",
                 "Cost Assumptions",
+                "Saudization by Family",
             },
         )
 
@@ -2024,8 +2029,10 @@ class BUExcelRefactorAdditionalCoverageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from fastapi.testclient import TestClient
+        from manpower_api import auth
         from manpower_api.app import app, store
         cls.client = TestClient(app)
+        cls.client.headers.update({"Authorization": f"Bearer {auth.issue_token()}"})
         cls._store = store
         cls._reset_store()
 

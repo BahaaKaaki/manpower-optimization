@@ -107,9 +107,20 @@ type AppShellProps = {
   onResumeResults: () => void;
   onDownload?: () => void;
   onOpenGuide?: () => void;
+  /** Signs out and returns to the password screen. */
+  onLock?: () => void;
   onNavigate?: (stage: AppStage) => void;
   children: React.ReactNode;
 };
+
+function LockIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="3" y="7" width="10" height="7" rx="1.6" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 function GuideIcon() {
   return (
@@ -137,6 +148,7 @@ export function AppShell({
   onResumeResults,
   onDownload,
   onOpenGuide,
+  onLock,
   onNavigate,
   children,
 }: AppShellProps) {
@@ -245,6 +257,18 @@ export function AppShell({
               >
                 <GuideIcon />
                 <span>Guide</span>
+              </button>
+            )}
+            {onLock && (
+              <button
+                type="button"
+                className="topbar-guide-btn"
+                onClick={onLock}
+                aria-label="Lock the tool"
+                title="Lock the tool (the password is needed to continue)"
+              >
+                <LockIcon />
+                <span>Lock</span>
               </button>
             )}
           </div>
