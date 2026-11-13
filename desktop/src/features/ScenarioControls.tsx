@@ -3,7 +3,14 @@ import { Fragment, type ReactNode, useState } from "react";
 import { CostColumnsCheck, missingCostColumnCount } from "../components/CostColumnsCheck";
 import { ExtraCostSummary, extraCostSubtitle } from "../components/ExtraCostSummary";
 import { SectionHeader } from "../components/SectionHeader";
-import type { CostColumnChecks, ExtraCostColumns, FamilySummary, Settings } from "../types";
+import {
+  type CostColumnChecks,
+  type ExtraCostColumns,
+  FAMILY_PROTECTION_LABELS,
+  type FamilyRules,
+  type FamilySummary,
+  type Settings,
+} from "../types";
 import { type SaudizationField, saudizationFieldLabel } from "../utils/saudization";
 
 function ToggleSwitch({
@@ -320,7 +327,23 @@ type ScenarioControlsProps = {
   extraCostColumns?: ExtraCostColumns;
   // Standard cost columns the uploaded payroll lacks.
   costColumns?: CostColumnChecks;
+  // Per-family protection / risk rules from the BU configuration (shown read-only).
+  familyRules?: FamilyRules;
 };
+
+function FamilyRuleList({ entries, empty }: { entries: Array<[string, string]>; empty: string }) {
+  if (entries.length === 0) return <p className="field-caption">{empty}</p>;
+  return (
+    <ul className="family-rule-list">
+      {entries.map(([family, value]) => (
+        <li key={family}>
+          <span>{family}</span>
+          <strong>{value}</strong>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function ScenarioControls({
   settings,
@@ -330,6 +353,7 @@ export function ScenarioControls({
   saudizationFields = [],
   extraCostColumns,
   costColumns,
+  familyRules,
 }: ScenarioControlsProps) {
   // R23: all input accordions start closed so the user can scan the categories
   // before drilling in. Target mode still auto-expands the Target panel below.
@@ -533,6 +557,13 @@ export function ScenarioControls({
                     onChange={(value) => onUpdate("risk_factor", value)}
                   />
                 </FieldStack>
+                <SubsectionLabel>Risk factor by job family</SubsectionLabel>
+                <FamilyRuleList
+                  entries={Object.entries(familyRules?.risk ?? {})
+                    .sort(([a], [b]) => a.localeCompare(b))
+                    .map(([family, rate]) => [family, `${Math.round(rate * 100)}%`])}
+                  empty="None set: every family uses the risk factor above. Set one per family in the BU configuration Excel (sheet Protection and Risk)."
+                />
               </div>
               <div className="scenario-column">
                 <SubsectionLabel>B. Enter Renegotiated Rate</SubsectionLabel>
@@ -613,6 +644,13 @@ export function ScenarioControls({
                 disabled={!settings.protect_tenured_inhouse}
                 suffix="years"
                 onChange={(value) => onUpdate("tenure_threshold_years", value)}
+              />
+              <SubsectionLabel>Protection by job family</SubsectionLabel>
+              <FamilyRuleList
+                entries={Object.entries(familyRules?.protection ?? {})
+                  .sort(([a], [b]) => a.localeCompare(b))
+                  .map(([family, code]) => [family, FAMILY_PROTECTION_LABELS[code] ?? code])}
+                empty="None set. Keep in-house, Keep Saudis or Freeze can be set per family in the BU configuration Excel (sheet Protection and Risk)."
               />
               {!isTargetMode ? (
                 <>

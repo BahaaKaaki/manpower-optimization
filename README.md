@@ -136,6 +136,10 @@ The desktop workflow starts with a **BU Selection** step (Home → BU Selection 
 
 The BU configuration Excel has a **Saudization by Family** sheet: one row per job family with **Show in tool** (Yes / No) and a **Minimum Saudization** starting value (e.g. 25%). Every family set to Yes gets its own field under *Saudization by Job Family* on the Inputs screen, in sheet order; users can change the values per scenario. 0% (or blank) shows the field with no minimum; No means no field and no family rule. A configuration without the sheet shows the previous three fields (Engineer 25%, Representative 60%, Management 35%). The desktop sends the shown families as `family_saudization_rates`; the solver adds `Saudi >= rate x (Saudi + Non-Saudi)` per family (in-house staff only, as in Nitaqat). Unknown family names, values outside 0-100% and conflicting duplicates are reported on import and block the save.
 
+### Protection and risk by job family
+
+The **Protection and Risk** sheet (all known families pre-listed) sets optional per-family rules: **Protection** = *Keep in-house* (no outsourcing below today's in-house headcount), *Keep Saudis* (today's Saudis stay) or *Freeze* (today's mix stays; in a Target plan, as far as the target allows), and a **Risk Factor** that replaces the scenario's overall risk factor for that family. The desktop sends them as `family_protection` (`keep_inhouse` / `keep_saudis` / `freeze`) and `family_risk_factors`; the solver narrows that family's bounds (`manpower_app/optimization.py`, `_apply_family_protection`), the Inputs screen lists them, and the export Summary and audit name them. Families not listed follow the scenario's settings.
+
 ## Input Workbook
 
 Upload a workbook named or shaped like `Manpower.xlsx` with these required sheets:

@@ -35,6 +35,7 @@ import type {
   BusyAction,
   CustomFamilySpec,
   DetailTab,
+  FamilyRules,
   OptimizationResponse,
   Settings,
   UnmappedPair,
@@ -62,10 +63,14 @@ async function mergeActiveBUConfiguration(
     saudizationFieldsFromConfig(config),
     settings.family_saudization_rates,
   );
-  if (!config) return { ...settings, family_saudization_rates: familySaudizationRates };
+  if (!config) {
+    return { ...settings, family_saudization_rates: familySaudizationRates, family_protection: {}, family_risk_factors: {} };
+  }
   return {
     ...settings,
     family_saudization_rates: familySaudizationRates,
+    family_protection: config.family_protection ?? {},
+    family_risk_factors: config.family_risk_factors ?? {},
     saudi_cost_premium: config.saudi_cost_premium ?? settings.saudi_cost_premium,
     outsource_cost_discount:
       config.outsource_cost_discount !== undefined && config.outsource_cost_discount !== null
@@ -102,6 +107,8 @@ const defaultSettings: Settings = {
   protect_tenured_inhouse: false,
   tenure_threshold_years: 5,
   family_saudization_rates: defaultSaudizationRates(DEFAULT_SAUDIZATION_FIELDS),
+  family_protection: {},
+  family_risk_factors: {},
   protect_high_performers: false,
   high_performer_threshold: 4.0,
   saudi_cost_premium: 1.1,
@@ -153,6 +160,8 @@ export default function App() {
   // Fields of the "Saudization by Job Family" block, chosen by the active BU's configuration.
   const [saudizationFields, setSaudizationFields] = useState<SaudizationField[]>(DEFAULT_SAUDIZATION_FIELDS);
   const appliedSaudizationSignature = useRef(saudizationFieldsSignature(DEFAULT_SAUDIZATION_FIELDS));
+  // Per-family protection / risk rules from the active BU's configuration (read-only here).
+  const [familyRules, setFamilyRules] = useState<FamilyRules>({ protection: {}, risk: {} });
 
   // Any 401 from the engine (session expired, engine restarted) brings the lock back.
   useEffect(() => {
@@ -208,6 +217,7 @@ export default function App() {
       if (cancelled) return;
       // The configuration decides which Saudization fields show. Reset their values only
       // when the list itself changed, so closing the panel doesn't wipe on-screen edits.
+      setFamilyRules({ protection: stored?.family_protection ?? {}, risk: stored?.family_risk_factors ?? {} });
       const fields = saudizationFieldsFromConfig(stored);
       const signature = saudizationFieldsSignature(fields);
       if (signature !== appliedSaudizationSignature.current) {
@@ -657,6 +667,7 @@ export default function App() {
               saudizationFields={saudizationFields}
               extraCostColumns={uploadInfo.extra_cost_columns}
               costColumns={uploadInfo.cost_columns}
+              familyRules={familyRules}
             />
           ) : null}
 
