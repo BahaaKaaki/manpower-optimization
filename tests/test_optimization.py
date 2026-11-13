@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import unittest
 from pathlib import Path
 
@@ -158,9 +159,9 @@ class SoftInputOverrideTests(unittest.TestCase):
     def test_outsource_cost_discount_replaces_workbook_cost(self):
         # Round-trip through the full pipeline: with the override on, the outsource cost basis
         # is (1 - discount) * non-Saudi in-house cost — independent of the workbook value.
-        if not Path("/Users/bkaaki001/Downloads/Manpower (1).xlsx").exists():
+        if not WORKBOOK.exists():
             self.skipTest("comparison workbook not available")
-        processed = process_workbook("/Users/bkaaki001/Downloads/Manpower (1).xlsx")
+        processed = process_workbook(str(WORKBOOK))
 
         baseline = run_optimization(processed, OptimizationSettings())
         cheap = run_optimization(
@@ -177,9 +178,9 @@ class SoftInputOverrideTests(unittest.TestCase):
 
     def test_max_ratio_override_changes_minimum_headcount(self):
         # Tighten the Quarries Foreman ratio from 1:15 to 1:5; min-headcount should grow ~3x.
-        if not Path("/Users/bkaaki001/Downloads/Manpower (1).xlsx").exists():
+        if not WORKBOOK.exists():
             self.skipTest("comparison workbook not available")
-        processed = process_workbook("/Users/bkaaki001/Downloads/Manpower (1).xlsx")
+        processed = process_workbook(str(WORKBOOK))
         data_default, _ = __import__(
             "manpower_app.service", fromlist=["prepare_model_data"]
         ).prepare_model_data(processed, OptimizationSettings())
@@ -199,7 +200,21 @@ class SoftInputOverrideTests(unittest.TestCase):
         self.assertGreater(tight_min, default_min)
 
 
-WORKBOOK = Path("/Users/bkaaki001/Downloads/Manpower (1).xlsx")
+def _real_payroll_path() -> Path:
+    """The real client payroll used by the regression tests below. It is client data: it
+    stays on the machine (gitignored) and is never committed. Looked up in order:
+    MANPOWER_REAL_PAYROLL (env var), Manpower.xlsx at the repo root, the PwC Mac's
+    Downloads copy. When none exists the tests skip."""
+    env = os.environ.get("MANPOWER_REAL_PAYROLL", "").strip()
+    candidates = [Path(env)] if env else []
+    candidates += [
+        Path(__file__).resolve().parent.parent / "Manpower.xlsx",
+        Path("/Users/bkaaki001/Downloads/Manpower (1).xlsx"),
+    ]
+    return next((path for path in candidates if path.exists()), candidates[0])
+
+
+WORKBOOK = _real_payroll_path()
 
 
 @unittest.skipUnless(WORKBOOK.exists(), "comparison workbook is not available on this machine")

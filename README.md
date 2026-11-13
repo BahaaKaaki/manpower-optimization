@@ -19,6 +19,17 @@ Use Python 3.11 or newer where possible. Install dependencies with:
 python -m pip install -r requirements.txt
 ```
 
+## Automated tests
+
+```bash
+python -m unittest discover -s tests
+```
+
+The real-payroll regression tests run when the client workbook is on the machine: set
+`MANPOWER_REAL_PAYROLL` to its path, or keep the gitignored `Manpower.xlsx` at the repo root.
+Otherwise they skip (as in CI). On the PwC repo, `.github/workflows/tests.yml` (synced from
+`.github-disabled/`) runs the suite and a desktop build on every push to `main` and every PR.
+
 ## Quick local testing
 
 Use the **repository root** as the working directory so `Manpower Tool.py` resolves and optional companion files (`Ratio.xlsx`, `CPC logo.png`) load from the same folder as documented in [Local companion files](#local-companion-files).

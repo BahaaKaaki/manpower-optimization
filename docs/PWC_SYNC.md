@@ -31,8 +31,8 @@ checks both URLs before it does anything and refuses if either remote points som
 2. **CI goes in `.github-disabled/`, never `.github/`.** GitHub Actions must not run on the personal
    account: PwC's secrets and Azure identity don't exist there. Put PwC CI/CD (workflows, actions,
    deploy scripts) in `.github-disabled/` here. The sync script copies it into `.github/` on PwC,
-   minus `.github-disabled/README.md`. Neither repo has workflows today, so `.github-disabled/` doesn't
-   exist yet. Create it, with a short `README.md`, when the first workflow arrives.
+   minus `.github-disabled/README.md`. Today it holds one workflow, `workflows/tests.yml`: the test
+   suite plus a desktop build on every push to PwC `main` and every PR there.
 3. **On PwC, merge sync PRs with "Create a merge commit".** Squash and rebase both cut the link
    between the histories, and the next sync then conflicts on every file changed since the last one.
    Personal-repo PRs can be squashed as usual.
