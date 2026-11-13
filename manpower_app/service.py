@@ -26,6 +26,7 @@ from manpower_app.mappings import (
     NORMALIZED_ACTIVITY_MAPPING,
     NORMALIZED_PROFESSION_MAPPING,
     get_job_family_with_fallback,
+    normalized_job_family_mapping,
 )
 from manpower_app.optimization import (
     IN_HOUSE_NON_SAUDI_COLUMN,
@@ -103,6 +104,8 @@ class ProcessedWorkbook:
     cost_columns: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Suppliers / Insurers sheets: per-supplier workers and terms, mismatches, warnings.
     suppliers: dict[str, Any] = field(default_factory=dict)
+    # Rows left out because their Location / Working in or Profession is blank, per sheet.
+    incomplete_rows: dict[str, int] = field(default_factory=lambda: {"inhouse": 0, "subcontractor": 0})
 
 
 @dataclass
@@ -545,6 +548,8 @@ def process_workbook(
                 cleaned_pair: family,
             }
 
+    normalized_job_family_lookup = normalized_job_family_mapping(effective_job_family_mapping)
+
     inhouse_df, subcontractor_df = read_manpower_workbook(excel_source)
 
     inhouse_df = inhouse_df[
@@ -574,7 +579,7 @@ def process_workbook(
         inhouse_df["Activity_Standardized"] + " - " + inhouse_df["Profession_Standardized"]
     )
     inhouse_df["Job_Family"] = inhouse_df["Activity_Profession"].apply(
-        lambda x: get_job_family_with_fallback(x, effective_job_family_mapping)
+        lambda x: get_job_family_with_fallback(x, effective_job_family_mapping, normalized_job_family_lookup)
     )
     inhouse_valid_for_mapping = (
         inhouse_df["Activity_Standardized"].astype(str).str.strip().ne("")
@@ -585,7 +590,11 @@ def process_workbook(
     # Drop unmapped rows from the working frame so downstream aggregation doesn't choke on NaN
     # job families. The unmapped pairs are still surfaced in ProcessedWorkbook.unmapped_pairs
     # so the UI can prompt the user to resolve them.
-    inhouse_df = inhouse_df[~inhouse_unmapped_mask].copy()
+    # A row with a blank activity or profession can't be placed in a family. Leave it out (and
+    # count it) so the upload's headcounts match what the model sees.
+    inhouse_incomplete_mask = inhouse_df["Job_Family"].isna() & ~inhouse_valid_for_mapping
+    incomplete_inhouse_rows = int(inhouse_incomplete_mask.sum())
+    inhouse_df = inhouse_df[~inhouse_unmapped_mask & ~inhouse_incomplete_mask].copy()
 
     inhouse_df["Is_Saudi"] = inhouse_df["Nationality"].apply(is_saudi_nationality).astype(int)
     # Phase 3: read the optional "Manpower Performance" score per employee (1-5).
@@ -690,7 +699,7 @@ def process_workbook(
         subcontractor_df["Activity_Standardized"] + " - " + subcontractor_df["Profession_Standardized"]
     )
     subcontractor_df["Job_Family"] = subcontractor_df["Activity_Profession"].apply(
-        lambda x: get_job_family_with_fallback(x, effective_job_family_mapping)
+        lambda x: get_job_family_with_fallback(x, effective_job_family_mapping, normalized_job_family_lookup)
     )
     subcontractor_valid_for_mapping = (
         subcontractor_df["Activity_Standardized"].astype(str).str.strip().ne("")
@@ -698,7 +707,9 @@ def process_workbook(
     )
     subcontractor_unmapped_mask = subcontractor_df["Job_Family"].isna() & subcontractor_valid_for_mapping
     subcontractor_unmapped = subcontractor_df[subcontractor_unmapped_mask].copy()
-    subcontractor_df = subcontractor_df[~subcontractor_unmapped_mask].copy()
+    subcontractor_incomplete_mask = subcontractor_df["Job_Family"].isna() & ~subcontractor_valid_for_mapping
+    incomplete_subcontractor_rows = int(subcontractor_incomplete_mask.sum())
+    subcontractor_df = subcontractor_df[~subcontractor_unmapped_mask & ~subcontractor_incomplete_mask].copy()
 
     unmapped_pairs = _collect_unmapped_pairs(inhouse_unmapped, subcontractor_unmapped)
 
@@ -942,10 +953,22 @@ def process_workbook(
         },
         cost_columns={
             "inhouse": check_cost_columns(inhouse_df, "inhouse"),
-            "subcontractor": check_cost_columns(subcontractor_df, "subcontractor"),
+            "subcontractor": {
+                **check_cost_columns(subcontractor_df, "subcontractor"),
+                # Workers whose insurance fell back to the supplier default: no amount in their
+                # row or in the Suppliers / Insurers sheets.
+                "insurance_defaulted": _count_default_insurance(subcontractor_df),
+            },
         },
         suppliers=summarize_suppliers(subcontractor_df, supplier_book),
+        incomplete_rows={"inhouse": incomplete_inhouse_rows, "subcontractor": incomplete_subcontractor_rows},
     )
+
+
+def _count_default_insurance(subcontractor_df: pd.DataFrame) -> int:
+    if subcontractor_df.empty or "Insurance_Source" not in subcontractor_df.columns:
+        return 0
+    return int((subcontractor_df["Insurance_Source"] == "Supplier default").sum())
 
 
 def prepare_model_data(
@@ -1451,46 +1474,54 @@ def run_optimization(processed: ProcessedWorkbook, settings: OptimizationSetting
     }
 
 
+def _saudi_protection_label(settings: OptimizationSettings) -> str:
+    """How much of today's Saudi headcount the run kept, in words."""
+    percent = settings.protect_current_saudi_percent
+    if percent is None:
+        return "Off" if settings.can_reduce_current_saudi else "100% of today's Saudis"
+    percent = safe_numeric(percent)
+    return "Off" if percent <= 0 else f"{percent * 100:.0f}% of today's Saudis"
+
+
 def build_summary_data(
     payroll_results: dict[str, Any],
     metadata: dict[str, Any],
     settings: OptimizationSettings,
 ) -> dict[str, list[object]]:
-    summary_data = {
-        "Metric": [
-            "Total Cost (SAR / Month)",
-            "Total Employees Headcount",
-            "Saudi Labor",
-            "In-House Non-Saudi Labor",
-            "Outsourced Labor",
-            "Saudization Rate Achieved (%)",
-            "Optimization Status",
-            "Outsourced Cost Type",
-            "Can Reduce Saudi",
-            "Saudization Enforced",
-            "Risk Factor",
-            "Tenure Constraint Active",
-            "Tenure Threshold (Years)",
-        ],
-        "Value": [
-            f"{payroll_results['total_cost']:,.0f}",
-            payroll_results["total_employees_final"],
-            payroll_results["total_saudi_final"],
-            payroll_results["total_non_saudi_final"],
-            payroll_results["total_outsourced_final"],
-            f"{payroll_results['saudization_achieved']:.2f}",
-            payroll_results["optimization_status"],
-            FINAL_SCENARIO_LABEL,
-            "Yes" if settings.can_reduce_current_saudi else "No",
-            "Yes" if settings.enforce_saudization else "No",
-            f"{settings.risk_factor:.2f}",
-            "Yes" if metadata["tenure_constraint_active"] else "No",
-            f"{settings.tenure_threshold_years:.1f}" if settings.protect_tenured_inhouse else "N/A",
-        ],
-    }
+    is_target = settings.optimization_mode == "target"
+    rows: list[tuple[str, object]] = [
+        ("Optimization Mode", "Target Manpower Plan" if is_target else "Optimize Current Manpower"),
+        ("Total Cost (SAR / Month)", f"{payroll_results['total_cost']:,.0f}"),
+    ]
+    # Today's payroll and the saving, so the export carries the headline numbers (current mode
+    # only: a target plan has no current payroll to compare with).
+    current_payroll = safe_numeric(metadata.get("current_payroll_cost"))
+    if not is_target and current_payroll > 0:
+        savings = current_payroll - safe_numeric(payroll_results["total_cost"])
+        rows += [
+            ("Current Monthly Payroll (SAR)", f"{current_payroll:,.0f}"),
+            ("Monthly Savings (SAR)", f"{savings:,.0f}"),
+            ("Savings Rate (%)", f"{safe_divide(savings, current_payroll) * 100:.2f}"),
+        ]
+    rows += [
+        ("Total Employees Headcount", payroll_results["total_employees_final"]),
+        ("Saudi Labor", payroll_results["total_saudi_final"]),
+        ("In-House Non-Saudi Labor", payroll_results["total_non_saudi_final"]),
+        ("Outsourced Labor", payroll_results["total_outsourced_final"]),
+        ("Saudization Rate Achieved (%)", f"{payroll_results['saudization_achieved']:.2f}"),
+    ]
     if settings.enforce_saudization:
-        summary_data["Metric"].insert(6, "Saudization Rate Required (%)")
-        summary_data["Value"].insert(6, f"{settings.saudization_rate * 100:.2f}")
+        rows.append(("Saudization Rate Required (%)", f"{settings.saudization_rate * 100:.2f}"))
+    rows += [
+        ("Optimization Status", payroll_results["optimization_status"]),
+        ("Outsourced Cost Type", FINAL_SCENARIO_LABEL),
+        ("Protect Current Saudis", _saudi_protection_label(settings)),
+        ("Saudization Enforced", "Yes" if settings.enforce_saudization else "No"),
+        ("Risk Factor", f"{settings.risk_factor:.2f}"),
+        ("Tenure Constraint Active", "Yes" if metadata["tenure_constraint_active"] else "No"),
+        ("Tenure Threshold (Years)", f"{settings.tenure_threshold_years:.1f}" if settings.protect_tenured_inhouse else "N/A"),
+    ]
+    summary_data = {"Metric": [metric for metric, _ in rows], "Value": [value for _, value in rows]}
     # Per-family Saudization minimums that were active (0% = no family rule, so not listed).
     for family, rate in family_saudization_rates_by_name(settings).items():
         if rate > 0:

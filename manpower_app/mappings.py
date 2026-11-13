@@ -334,18 +334,30 @@ NORMALIZED_JOB_FAMILY_MAPPING = {
 TOTAL_CONFIGURED_JOB_FAMILIES = len(set(JOB_FAMILY_MAPPING.values()))
 
 
-def get_job_family_with_fallback(activity_profession, exact_mapping):
+def normalized_job_family_mapping(mapping):
+    """The same "Activity - Profession" -> family mapping keyed for a case- and space-insensitive
+    lookup. Later keys win, so a BU row overrides a built-in row that differs only in case."""
+    return {
+        normalize_lookup_text(re.sub(r"\s*-\s*", " - ", key.strip())): value
+        for key, value in mapping.items()
+        if isinstance(key, str)
+    }
+
+
+def get_job_family_with_fallback(activity_profession, exact_mapping, normalized_mapping=None):
     """
-    Map standardized Activity-Profession to a job family using the embedded mapping only.
-    Returns pd.NA when no exact mapping is found.
+    Map a standardized "Activity - Profession" pair to a job family: an exact match first, then
+    the same lookup ignoring case and spacing (``normalized_mapping``, from
+    :func:`normalized_job_family_mapping`), then the built-in mapping. Returns pd.NA when none
+    matches.
     """
     if pd.isna(activity_profession) or not isinstance(activity_profession, str):
         return pd.NA
 
-    normalized_exact_mapping = NORMALIZED_JOB_FAMILY_MAPPING
-
     if activity_profession in exact_mapping:
         return exact_mapping[activity_profession]
 
-    normalized_key = re.sub(r"\s*-\s*", " - ", activity_profession.strip())
-    return normalized_exact_mapping.get(normalize_lookup_text(normalized_key), pd.NA)
+    normalized_key = normalize_lookup_text(re.sub(r"\s*-\s*", " - ", activity_profession.strip()))
+    if normalized_mapping is not None and normalized_key in normalized_mapping:
+        return normalized_mapping[normalized_key]
+    return NORMALIZED_JOB_FAMILY_MAPPING.get(normalized_key, pd.NA)
