@@ -174,6 +174,10 @@ Place these files next to `Manpower Tool.py` when available:
 - `manpower_app/results.py`: optimization result shaping and summary metrics.
 - `manpower_app/export.py`: reusable Excel workbook generation helper.
 
+## Saved scenarios
+
+On the Output page, **Save and Compare Scenarios** keeps any run by name (settings, results summary and per-family mix), on this computer per Business Unit (`scenarios:<BU>` in the app's local store). Tick two to four to compare them side by side (results and the settings behind them, with a warning when they came from different payroll files), export the comparison (`POST /scenarios/export`, built by `manpower_app/scenario_export.py`: a *Comparison* sheet and a *Headcount by Family* sheet), or load a scenario's assumptions back into User Assumptions with **Use its settings**.
+
 ## App password
 
 The app opens on a password screen. The engine checks the password (`POST /auth/login` in `manpower_api/auth.py`) and returns a session token; every other API route except `/health` answers `401` without it, so the web deploy is protected too, not only the desktop window. Only salted PBKDF2-SHA256 hashes are stored. Sessions last 12 hours and end when the engine restarts (every desktop launch). **Lock** in the top bar signs out.

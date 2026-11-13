@@ -259,6 +259,15 @@ export async function downloadPayrollTemplate(): Promise<void> {
   await downloadBlob("/workbooks/template", "Manpower_Payroll_Template.xlsx", "Template download failed");
 }
 
+/** Excel comparison of saved scenarios (Comparison + Headcount by Family sheets). */
+export async function exportScenarioComparison(scenarios: unknown[]): Promise<void> {
+  await downloadBlob("/scenarios/export", "Manpower_Scenario_Comparison.xlsx", "Comparison export failed", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scenarios }),
+  });
+}
+
 /** The client-facing results workbook (Optimization Results + Summary). */
 export async function downloadResults(): Promise<void> {
   await downloadBlob("/exports/results.xlsx", "Manpower_Optimization_Results.xlsx", "Export failed");

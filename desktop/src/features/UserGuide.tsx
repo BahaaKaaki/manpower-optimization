@@ -110,6 +110,7 @@ export function UserGuide({ open, onClose }: Props) {
                 <strong>Run, review, export.</strong> Click "Run Optimization." The Output page
                 shows total savings, recommended Saudi / Non-Saudi / Outsourced split per family,
                 and the new Saudization rate. Export the full result as Excel from the top bar.
+                Save a run as a scenario at the bottom of the Output page to compare it with others.
               </li>
             </ol>
           </section>

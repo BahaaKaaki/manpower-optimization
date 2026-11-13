@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 
 import { CostBasisTable } from "../components/CostBasisTable";
+import { ScenarioPanel } from "../components/ScenarioPanel";
 import { DataTable, type ColumnDef } from "../components/DataTable";
 import { DonutChart } from "../components/DonutChart";
-import type { DetailTab, OptimizationResponse } from "../types";
+import type { DetailTab, OptimizationResponse, Settings } from "../types";
 import {
   formatCompactCurrency,
   formatCurrency,
@@ -468,6 +469,11 @@ type ResultsDashboardProps = {
   detailTab: DetailTab;
   onDetailTabChange: (tab: DetailTab) => void;
   debugEnabled: boolean;
+  // Saved scenarios (kept per BU on this computer).
+  bu?: string | null;
+  settings?: Settings;
+  payrollFile?: string | null;
+  onUseScenarioSettings?: (settings: Settings) => void;
 };
 
 export function ResultsDashboard({
@@ -476,6 +482,10 @@ export function ResultsDashboard({
   detailTab,
   onDetailTabChange,
   debugEnabled,
+  bu = null,
+  settings,
+  payrollFile = null,
+  onUseScenarioSettings,
 }: ResultsDashboardProps) {
   const summary = optimization.summary;
   const isTargetMode = summary.optimization_mode === "target";
@@ -672,6 +682,22 @@ export function ResultsDashboard({
         </div>
         <CostBasisTable rows={optimization.model_processing} />
       </section>
+
+      {settings && onUseScenarioSettings ? (
+        <section className="output-family-section">
+          <div className="output-section-head">
+            <span className="output-eyebrow">Scenarios</span>
+            <h3>Save and Compare Scenarios</h3>
+          </div>
+          <ScenarioPanel
+            bu={bu}
+            optimization={optimization}
+            settings={settings}
+            payrollFile={payrollFile}
+            onUseSettings={onUseScenarioSettings}
+          />
+        </section>
+      ) : null}
 
       {debugEnabled ? (
         <>
