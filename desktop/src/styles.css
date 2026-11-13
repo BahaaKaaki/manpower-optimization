@@ -8112,3 +8112,50 @@ html {
     align-items: stretch;
   }
 }
+
+/* ── Cost column check + infeasible run explanation ───────────────────── */
+.cost-check {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.cost-check-ok {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-success);
+}
+
+.cost-check-list {
+  margin: 6px 0 6px 16px;
+  padding: 0;
+}
+
+.cost-check-sheet {
+  font-weight: 700;
+}
+
+.output-infeasible {
+  margin: 4px 0 18px;
+  padding: 14px 18px;
+  border: 1px solid rgba(242, 199, 92, 0.55);
+  border-radius: var(--radius-md);
+  background: rgba(242, 199, 92, 0.1);
+  color: #f6e3b0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.output-infeasible strong {
+  color: #fff3d6;
+}
+
+.output-infeasible ul {
+  margin: 8px 0 8px 18px;
+  padding: 0;
+}
+
+.output-infeasible p {
+  color: rgba(246, 227, 176, 0.85);
+}

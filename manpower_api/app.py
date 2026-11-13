@@ -442,6 +442,8 @@ def _build_upload_response(processed: ProcessedWorkbook, filename: str | None) -
         # Generic / future cost items found in the payroll ("Extra Cost ..." columns), with
         # per-column totals so the user can confirm what was added to the costs.
         "extra_cost_columns": processed.extra_cost_columns,
+        # Standard cost columns this payroll lacks (they count as 0) + the insurance source.
+        "cost_columns": processed.cost_columns,
         # R6: current per-(family, activity) headcounts so the target-mode UI can
         # pre-fill the activity inputs from the uploaded payroll.
         "family_activity_breakdown": collect_family_activity_breakdown(

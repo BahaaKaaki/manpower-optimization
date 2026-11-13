@@ -1,5 +1,6 @@
 import type { DragEvent } from "react";
 
+import { CostColumnsCheck } from "../components/CostColumnsCheck";
 import { ExtraCostSummary, extraCostSubtitle } from "../components/ExtraCostSummary";
 import { MetricCard } from "../components/MetricCard";
 import { SectionHeader } from "../components/SectionHeader";
@@ -347,6 +348,13 @@ export function UploadWorkspace({
           <MetricCard label="In-house" value={formatNumber(uploadInfo.inhouse_count, 0)} />
           <MetricCard label="Outsourced" value={formatNumber(uploadInfo.subcontractor_count, 0)} />
           <MetricCard label="Job families" value={formatNumber(uploadInfo.job_family_count, 0)} />
+        </div>
+
+        <div className="data-health-extra">
+          <div className="data-health-extra-head">
+            <span className="data-health-extra-title">Cost columns</span>
+          </div>
+          <CostColumnsCheck checks={uploadInfo.cost_columns} />
         </div>
 
         <div className="data-health-extra">

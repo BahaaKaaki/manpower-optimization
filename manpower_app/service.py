@@ -32,8 +32,10 @@ from manpower_app.optimization import (
     IN_HOUSE_NON_SAUDI_COLUMN,
     IN_HOUSE_SAUDI_COLUMN,
     OUTSOURCED_COLUMN,
+    explain_infeasibility,
     solve_optimization,
 )
+from manpower_app.payroll_schema import check_cost_columns
 from manpower_app.pipeline import read_manpower_workbook
 from manpower_app.ratios import (
     build_current_ratio_display,
@@ -95,6 +97,9 @@ class ProcessedWorkbook:
     extra_cost_columns: dict[str, list[dict[str, Any]]] = field(
         default_factory=lambda: {"inhouse": [], "subcontractor": []}
     )
+    # Standard cost columns the payroll lacks (they count as 0), per sheet:
+    # {"inhouse": {"expected": n, "missing": [...]}, "subcontractor": {..., "insurance": ...}}
+    cost_columns: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass
@@ -814,6 +819,10 @@ def process_workbook(
             "inhouse": summarize_extra_cost_columns(inhouse_df, inhouse_extra_cost_columns),
             "subcontractor": summarize_extra_cost_columns(subcontractor_df, subcontractor_extra_cost_columns),
         },
+        cost_columns={
+            "inhouse": check_cost_columns(inhouse_df, "inhouse"),
+            "subcontractor": check_cost_columns(subcontractor_df, "subcontractor"),
+        },
     )
 
 
@@ -1133,8 +1142,7 @@ def prepare_model_data(
                 lambda f: int(non_saudi_counts.get(f, 0))
             )
 
-    data, optimized_payroll, optimization_status = solve_optimization(
-        data,
+    solver_rules = dict(
         enforce_saudization=settings.enforce_saudization,
         saudization_rate=settings.saudization_rate if settings.enforce_saudization else 0.0,
         can_reduce_current_saudi=settings.can_reduce_current_saudi,
@@ -1142,6 +1150,7 @@ def prepare_model_data(
         profession_saudization_rates=profession_saudization_rates,
         protect_current_saudi_percent=settings.protect_current_saudi_percent,
     )
+    data, optimized_payroll, optimization_status = solve_optimization(data, **solver_rules)
     is_target_mode = settings.optimization_mode == "target"
     metadata = {
         OPTIMIZATION_STATUS_KEY: optimization_status,
@@ -1156,6 +1165,15 @@ def prepare_model_data(
             sheet: [entry["column"] for entry in entries if entry.get("employees_with_value")]
             for sheet, entries in (processed.extra_cost_columns or {}).items()
         },
+        # Standard cost columns the payroll lacks (they count as 0), for the export Summary.
+        "missing_cost_columns": {
+            sheet: list((check or {}).get("missing", []))
+            for sheet, check in (processed.cost_columns or {}).items()
+        },
+        # When the rules can't all be met the solver keeps today's mix; these say why.
+        "infeasibility_reasons": (
+            [] if optimization_status == "Optimal" else explain_infeasibility(data, **solver_rules)
+        ),
     }
     if not is_target_mode:
         # Savings only make sense when there is a real "current" payroll baseline. In target
@@ -1258,6 +1276,16 @@ def build_summary_data(
         if rate > 0:
             summary_data["Metric"].append(f"Saudization Required - {family} (%)")
             summary_data["Value"].append(f"{rate * 100:.2f}")
+    # Standard cost columns the payroll lacked (they counted as 0).
+    missing_columns = metadata.get("missing_cost_columns") or {}
+    for sheet, label in (("inhouse", "In-house"), ("subcontractor", "Outsourced")):
+        if missing_columns.get(sheet):
+            summary_data["Metric"].append(f"Cost Columns Not Found (counted as 0) - {label}")
+            summary_data["Value"].append(", ".join(missing_columns[sheet]))
+    # No solution: the results are today's mix; say why.
+    for reason in metadata.get("infeasibility_reasons") or []:
+        summary_data["Metric"].append("Rules Not Met")
+        summary_data["Value"].append(reason.get("message", ""))
     # Generic / future cost items picked up from the payroll, for traceability.
     extra_columns = metadata.get("extra_cost_columns") or {}
     if any(extra_columns.get(sheet) for sheet in ("inhouse", "subcontractor")):

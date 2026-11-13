@@ -1,8 +1,9 @@
 import { Fragment, type ReactNode, useState } from "react";
 
+import { CostColumnsCheck, missingCostColumnCount } from "../components/CostColumnsCheck";
 import { ExtraCostSummary, extraCostSubtitle } from "../components/ExtraCostSummary";
 import { SectionHeader } from "../components/SectionHeader";
-import type { ExtraCostColumns, FamilySummary, Settings } from "../types";
+import type { CostColumnChecks, ExtraCostColumns, FamilySummary, Settings } from "../types";
 import { type SaudizationField, saudizationFieldLabel } from "../utils/saudization";
 
 function ToggleSwitch({
@@ -317,6 +318,8 @@ type ScenarioControlsProps = {
   saudizationFields?: SaudizationField[];
   // "Extra Cost ..." columns found in the uploaded payroll.
   extraCostColumns?: ExtraCostColumns;
+  // Standard cost columns the uploaded payroll lacks.
+  costColumns?: CostColumnChecks;
 };
 
 export function ScenarioControls({
@@ -326,6 +329,7 @@ export function ScenarioControls({
   hasPerformanceColumn = false,
   saudizationFields = [],
   extraCostColumns,
+  costColumns,
 }: ScenarioControlsProps) {
   // R23: all input accordions start closed so the user can scan the categories
   // before drilling in. Target mode still auto-expands the Target panel below.
@@ -360,6 +364,11 @@ export function ScenarioControls({
   ).sort();
   const familyCurrentLookup = new Map(families.map((f) => [f.family_name, f.current_headcount]));
   const payrollFamilyKeys = new Set(allFamilyNames.map((name) => name.trim().toLowerCase()));
+  const missingColumns = missingCostColumnCount(costColumns);
+  const costColumnsSubtitle = [
+    missingColumns > 0 ? `${missingColumns} cost column${missingColumns === 1 ? "" : "s"} missing` : "All cost columns found",
+    `extra items: ${extraCostSubtitle(extraCostColumns).replace(/^None in this payroll$/, "none")}`,
+  ].join(" · ");
 
   function setFamilySaudizationRate(family: string, value: number) {
     onUpdate("family_saudization_rates", { ...settings.family_saudization_rates, [family]: value });
@@ -492,11 +501,14 @@ export function ScenarioControls({
 
           <AccordionSection
             id="extra-costs"
-            title="Extra Cost Items"
-            subtitle={extraCostSubtitle(extraCostColumns)}
+            title="Payroll Cost Columns"
+            subtitle={costColumnsSubtitle}
             isOpen={openSections.has("extra-costs")}
             onToggle={toggleSection}
           >
+            <SubsectionLabel>A. Standard cost columns</SubsectionLabel>
+            <CostColumnsCheck checks={costColumns} />
+            <SubsectionLabel>B. Extra cost items</SubsectionLabel>
             <ExtraCostSummary columns={extraCostColumns} />
           </AccordionSection>
 

@@ -585,6 +585,21 @@ export function ResultsDashboard({
           ) : null}
         </div>
 
+        {statusTone !== "optimal" ? (
+          <div className="output-infeasible" role="alert">
+            <strong>The rules can't all be met, so the numbers below show today's mix, not a plan.</strong>
+            <ul>
+              {(optimization.metadata.infeasibility_reasons?.length
+                ? optimization.metadata.infeasibility_reasons
+                : [{ family: null, message: "No mix meets every rule at once. Relax one protection or minimum at a time to find the one in conflict." }]
+              ).map((reason, index) => (
+                <li key={`${reason.family ?? "overall"}-${index}`}>{reason.message}</li>
+              ))}
+            </ul>
+            <p>Change that rule on the User Assumptions step and run again.</p>
+          </div>
+        ) : null}
+
         <div className={`output-kpi-grid${isTargetMode ? "" : " output-kpi-grid--payroll"}`}>
           {isTargetMode ? (
             <>
