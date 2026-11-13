@@ -53,6 +53,9 @@ export type Settings = {
   // from the BU configuration Excel ("Saudization by Family" sheet); see
   // utils/saudization.ts. Replaces the three fixed Engineer / Sales / Management rates.
   family_saudization_rates: Record<string, number>;
+  // Per-family rules from the BU configuration ("Protection and Risk" sheet), sent as is.
+  family_protection: Record<string, FamilyProtection>;
+  family_risk_factors: Record<string, number>;
   protect_high_performers: boolean;
   high_performer_threshold: number;
   saudi_cost_premium: number;
@@ -209,9 +212,25 @@ export type BUConfiguration = {
   // "Saudization by Family" sheet: families that get a Saudization field on the Inputs
   // screen, in order, with their starting minimum. Missing/null = the default three.
   saudization_families?: SaudizationFamily[] | null;
+  // "Protection and Risk" sheet.
+  family_protection?: Record<string, FamilyProtection>;
+  family_risk_factors?: Record<string, number>;
 };
 
 export type SaudizationFamily = { family: string; rate: number };
+
+export type FamilyProtection = "keep_inhouse" | "keep_saudis" | "freeze";
+
+export const FAMILY_PROTECTION_LABELS: Record<FamilyProtection, string> = {
+  keep_inhouse: "Keep in-house",
+  keep_saudis: "Keep Saudis",
+  freeze: "Freeze",
+};
+
+export type FamilyRules = {
+  protection: Record<string, FamilyProtection>;
+  risk: Record<string, number>;
+};
 export type DetailTab = "insights" | "families" | "target" | "audit";
 
 export type AssumptionsCatalog = {

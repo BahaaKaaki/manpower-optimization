@@ -135,6 +135,12 @@ export function UserGuide({ open, onClose }: Props) {
                 outsourced. Use them for new or future cost items; the template has four ready and
                 you can add more. The Inputs screen lists what was picked up.</dd>
 
+              <dt>Protection and risk by family</dt>
+              <dd>Optional per-family rules in the BU configuration Excel (sheet Protection and
+                Risk): <em>Keep in-house</em> (no outsourcing below today's in-house headcount),
+                <em> Keep Saudis</em> (today's Saudis stay), <em>Freeze</em> (the family stays as it
+                is), and a risk factor that replaces the overall one for that family.</dd>
+
               <dt>pp (percentage points)</dt>
               <dd>The absolute difference between two percentages. Saudization going from 30% to
                 35% is "+5 pp", not "+5%".</dd>

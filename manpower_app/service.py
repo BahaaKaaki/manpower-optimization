@@ -34,6 +34,7 @@ from manpower_app.optimization import (
     IN_HOUSE_NON_SAUDI_COLUMN,
     IN_HOUSE_SAUDI_COLUMN,
     OUTSOURCED_COLUMN,
+    PROTECTION_LABELS,
     explain_infeasibility,
     solve_optimization,
 )
@@ -128,6 +129,11 @@ class OptimizationSettings:
     # the Inputs screen. When set, it REPLACES the three fixed rates above; None keeps the
     # legacy behaviour (Engineer / Representative / Management from the fields above).
     family_saudization_rates: dict[str, float] | None = None
+    # Per-family rules from the BU configuration ("Protection and Risk" sheet):
+    # family_protection = {job family: "keep_inhouse" | "keep_saudis" | "freeze"}, and
+    # family_risk_factors = {job family: 0-1}, which replaces risk_factor for that family.
+    family_protection: dict[str, str] = field(default_factory=dict)
+    family_risk_factors: dict[str, float] = field(default_factory=dict)
     # NOTE: there is intentionally no Executive Management rate. Per consultant
     # feedback (R6) the dedicated input was removed; the Executive Management job
     # family now simply follows the global Saudization rate like any other family
@@ -1034,7 +1040,23 @@ def prepare_model_data(
     )
     effective_max_ratios = get_maximum_ratio_rules(settings.max_ratio_overrides)
     data["Maximum Ratio"] = data["Job Family"].map(effective_max_ratios).fillna("N/A")
-    data["Risk Factor"] = safe_numeric(settings.risk_factor)
+    # Risk factor per family: the BU configuration can set one for a family; others use the
+    # scenario's overall risk factor.
+    risk_by_family = {
+        normalize_lookup_text(family): max(0.0, min(1.0, safe_numeric(rate)))
+        for family, rate in (settings.family_risk_factors or {}).items()
+    }
+    data["Risk Factor"] = data["Job Family"].map(
+        lambda family: risk_by_family.get(normalize_lookup_text(family), safe_numeric(settings.risk_factor))
+    ) if not data.empty else safe_numeric(settings.risk_factor)
+    protection_by_family = {
+        normalize_lookup_text(family): str(code)
+        for family, code in (settings.family_protection or {}).items()
+        if str(code) in PROTECTION_LABELS
+    }
+    data["Family Protection"] = data["Job Family"].map(
+        lambda family: protection_by_family.get(normalize_lookup_text(family), "")
+    ) if not data.empty else ""
     data = data.drop(columns=["Target Outsourced"], errors="ignore")
 
     # Build a lookup of user-defined families so per-family overrides apply during the
@@ -1069,7 +1091,7 @@ def prepare_model_data(
         )
 
     data["Minimum Headcount Needed"] = data.apply(_row_minimum, axis=1)
-    data["Outsourced v1"] = data.apply(lambda row: calculate_outsourced_v1(row, settings.risk_factor), axis=1)
+    data["Outsourced v1"] = data.apply(lambda row: calculate_outsourced_v1(row, row["Risk Factor"]), axis=1)
     data["In-house v1"] = data.apply(
         lambda row: max(0, int(safe_numeric(row["Current Headcount"])) - int(safe_numeric(row["Outsourced v1"]))),
         axis=1,
@@ -1419,6 +1441,14 @@ def build_summary_data(
         if rate > 0:
             summary_data["Metric"].append(f"Saudization Required - {family} (%)")
             summary_data["Value"].append(f"{rate * 100:.2f}")
+    # Per-family rules from the BU configuration.
+    for family, code in sorted((settings.family_protection or {}).items()):
+        if code in PROTECTION_LABELS:
+            summary_data["Metric"].append(f"Protection - {family}")
+            summary_data["Value"].append(PROTECTION_LABELS[code])
+    for family, rate in sorted((settings.family_risk_factors or {}).items()):
+        summary_data["Metric"].append(f"Risk Factor - {family}")
+        summary_data["Value"].append(f"{safe_numeric(rate):.2f}")
     # Standard cost columns the payroll lacked (they counted as 0).
     missing_columns = metadata.get("missing_cost_columns") or {}
     for sheet, label in (("inhouse", "In-house"), ("subcontractor", "Outsourced")):
@@ -1444,7 +1474,6 @@ def build_optimization_audit(
     settings: OptimizationSettings,
 ) -> pd.DataFrame:
     rows: list[dict[str, Any]] = []
-    risk_factor = safe_numeric(settings.risk_factor)
     global_saudi_rate = safe_numeric(settings.saudization_rate) if settings.enforce_saudization else 0.0
     profession_rates = resolve_family_saudization_rates(settings)
 
@@ -1458,6 +1487,7 @@ def build_optimization_audit(
         current_saudi = int(safe_numeric(row.get("Current Total In-house Saudi")))
         tenured_saudi = int(safe_numeric(row.get("Tenured Saudi In-House")))
         tenured_non_saudi = int(safe_numeric(row.get("Tenured Non-Saudi In-House")))
+        risk_factor = safe_numeric(row.get("Risk Factor", settings.risk_factor))
         effective_count = outsourced * (1 - risk_factor) + inhouse
         profession_rate = profession_rates.get(normalize_lookup_text(row.get("Job Family")))
         profession_required = (
@@ -1482,6 +1512,7 @@ def build_optimization_audit(
             "Final Non-Saudi": non_saudi,
             "Minimum Count": minimum,
             "Risk Factor": risk_factor,
+            "Family Protection": PROTECTION_LABELS.get(str(row.get("Family Protection") or ""), "None"),
             "Risk Formula": metadata.get("risk_formula", "O * (1 - R) + I >= M"),
             "Risk-Adjusted Effective Count": effective_count,
             "Risk-Adjusted Minimum Met": effective_count + 1e-9 >= minimum,

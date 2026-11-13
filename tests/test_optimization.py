@@ -1168,7 +1168,7 @@ class BUConfigurationExcelRoundTripTests(unittest.TestCase):
         self.assertTrue(any("Quarries Foreman" in e and "1:N" in e for e in errors))
 
     def test_starter_workbook_for_empty_bu_is_skeleton_with_examples_only(self):
-        """Starter workbook for a fresh BU (UAAC, FAST, etc.) is a SKELETON: 8
+        """Starter workbook for a fresh BU (UAAC, FAST, etc.) is a SKELETON: 9
         sheets, all present, but EVERY mapping sheet contains only italic
         (example) rows + instructions — NOT pre-filled with MGIC's data. This
         applies uniformly to Profession Mapping, Activity Mapping, Job Families,
@@ -1190,6 +1190,7 @@ class BUConfigurationExcelRoundTripTests(unittest.TestCase):
                 "Drivers",
                 "Cost Assumptions",
                 "Saudization by Family",
+                "Protection and Risk",
             ],
         )
 
@@ -1924,7 +1925,7 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertIn("Engineer", body["outsourceability"])
         self.assertIn("Quarries Foreman", body["max_ratios"])
 
-    def test_bu_configuration_template_returns_xlsx_with_eight_sheets(self):
+    def test_bu_configuration_template_returns_xlsx_with_nine_sheets(self):
         r = self.client.get("/bu/configuration/template?bu_code=MGIC")
         self.assertEqual(r.status_code, 200)
         self.assertIn("spreadsheetml", r.headers["content-type"])
@@ -1942,6 +1943,7 @@ class ApiSmokeTests(unittest.TestCase):
                 "Drivers",
                 "Cost Assumptions",
                 "Saudization by Family",
+                "Protection and Risk",
             },
         )
 
