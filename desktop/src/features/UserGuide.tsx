@@ -157,6 +157,7 @@ export function UserGuide({ open, onClose }: Props) {
               bar lets you move freely once a stage is complete. Use Lock in the top bar to step
               away; the password is needed to continue.
             </p>
+            <p className="user-guide-footnote">Manpower Optimization Tool, version {__APP_VERSION__}</p>
           </section>
         </div>
       </aside>

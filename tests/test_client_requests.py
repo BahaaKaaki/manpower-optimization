@@ -409,6 +409,9 @@ class AppPasswordTests(unittest.TestCase):
             data={"bu_configuration": json.dumps(_mgic_bu_configuration_dict())},
         )
         self.assertEqual(response.status_code, 200, response.text)
+        families = {family["family_name"]: family for family in response.json()["families"]}
+        self.assertEqual((families["Engineer"]["current_inhouse"], families["Engineer"]["current_saudi"]), (10, 10))
+        self.assertEqual((families["Skilled Labor"]["current_inhouse"], families["Skilled Labor"]["current_saudi"]), (40, 0))
         extra = response.json()["extra_cost_columns"]
         self.assertEqual(extra["inhouse"][0]["column"], "Extra Cost - Levy 2027")
         self.assertEqual(extra["inhouse"][0]["monthly_total"], 550)

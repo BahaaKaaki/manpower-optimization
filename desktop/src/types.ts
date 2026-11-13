@@ -74,6 +74,8 @@ export type FamilySummary = {
   family_name: string;
   current_headcount: number;
   outsourceability: string;
+  current_inhouse?: number;
+  current_saudi?: number;
 };
 
 // One "Extra Cost ..." column found in the uploaded payroll (generic / future cost item).

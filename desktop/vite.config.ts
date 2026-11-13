@@ -1,10 +1,18 @@
+import { readFileSync } from "node:fs";
+
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+
+const packageJson = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
 
 const API_TARGET = "http://127.0.0.1:8765";
 
 export default defineConfig({
   plugins: [react()],
+  // Shown in the sidebar and the guide, so a screenshot says which build it came from.
+  define: {
+    __APP_VERSION__: JSON.stringify(packageJson.version),
+  },
   server: {
     fs: {
       allow: [".."],

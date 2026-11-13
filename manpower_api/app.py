@@ -477,6 +477,10 @@ def _build_upload_response(processed: ProcessedWorkbook, filename: str | None) -
                 "family_name": str(row["Job Family"]),
                 "current_headcount": int(row.get("Current Headcount", 0) or 0),
                 "outsourceability": str(row.get("Outsourceability Type", "")),
+                # Today's in-house staff and Saudis, so the Inputs screen can show each
+                # family's current Saudi share next to its minimum.
+                "current_inhouse": int(row.get("Current In-House Count", 0) or 0),
+                "current_saudi": int(row.get("Current Total In-house Saudi", 0) or 0),
             })
     return {
         "filename": filename,

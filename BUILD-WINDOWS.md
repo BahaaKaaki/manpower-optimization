@@ -1,6 +1,6 @@
 # Build the Manpower Optimization desktop app on Windows
 
-This produces `Manpower Optimization_0.1.0_x64-setup.exe` — an installer you
+This produces `Manpower Optimization_0.2.0_x64-setup.exe` — an installer you
 can run on any Windows 10/11 machine.
 
 The app is **unsigned**, so the first launch shows a Microsoft SmartScreen
@@ -71,7 +71,7 @@ Subsequent builds are incremental and finish in 1-2 minutes.
 After the build finishes, the installer is at:
 
 ```
-desktop/src-tauri/target/release/bundle/nsis/Manpower Optimization_0.1.0_x64-setup.exe
+desktop/src-tauri/target/release/bundle/nsis/Manpower Optimization_0.2.0_x64-setup.exe
 ```
 
 (There is also a `.msi` next to it under `bundle/msi/` — either works. NSIS is
