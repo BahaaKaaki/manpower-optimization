@@ -11,6 +11,7 @@ def build_results_workbook(
     processing_debug_df: pd.DataFrame | None = None,
     audit_df: pd.DataFrame | None = None,
     cost_basis_df: pd.DataFrame | None = None,
+    supplier_headroom_df: pd.DataFrame | None = None,
 ) -> bytes:
     """Build the results workbook (desktop export and Streamlit download)."""
     output_buffer = io.BytesIO()
@@ -18,6 +19,8 @@ def build_results_workbook(
         results_df.to_excel(writer, sheet_name="Optimization Results", index=False)
         if cost_basis_df is not None and not cost_basis_df.empty:
             cost_basis_df.to_excel(writer, sheet_name="Cost Basis", index=False)
+        if supplier_headroom_df is not None and not supplier_headroom_df.empty:
+            supplier_headroom_df.to_excel(writer, sheet_name="Supplier Headroom", index=False)
         if audit_df is not None:
             audit_df.to_excel(writer, sheet_name="Optimization Audit", index=False)
         if processing_debug_df is not None:

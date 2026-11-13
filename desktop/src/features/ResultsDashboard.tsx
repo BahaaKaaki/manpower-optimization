@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 
-import { CostBasisTable } from "../components/CostBasisTable";
+import { CostBasisTable, SupplierHeadroomTable } from "../components/CostBasisTable";
 import { ScenarioPanel } from "../components/ScenarioPanel";
 import { DataTable, type ColumnDef } from "../components/DataTable";
 import { DonutChart } from "../components/DonutChart";
@@ -681,6 +681,7 @@ export function ResultsDashboard({
           <h3>Cost Basis and Supplier Headroom</h3>
         </div>
         <CostBasisTable rows={optimization.model_processing} />
+        <SupplierHeadroomTable rows={optimization.supplier_headroom} />
       </section>
 
       {settings && onUseScenarioSettings ? (
