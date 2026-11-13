@@ -671,15 +671,15 @@ class BUConfigurationOverrideTests(unittest.TestCase):
         # Unrelated families are unchanged.
         self.assertEqual(merged["Safety Officer"], "Partially Outsourceable")
 
-    def test_outsourceability_override_ignores_unknown_or_invalid_values(self):
+    def test_outsourceability_override_keeps_bu_families_and_drops_invalid_values(self):
         from manpower_app.rules import get_outsourceability_rules, OUTSOURCEABILITY_RULES
 
         merged = get_outsourceability_rules({
             "NotARealFamily": "Fully Outsourceable",
             "Engineer": "BogusClassification",
         })
-        # No unknown family is added.
-        self.assertNotIn("NotARealFamily", merged)
+        # A family only this BU has keeps the value its Job Families sheet gives it.
+        self.assertEqual(merged["NotARealFamily"], "Fully Outsourceable")
         # Engineer stays at its default because the override value was invalid.
         self.assertEqual(merged["Engineer"], OUTSOURCEABILITY_RULES["Engineer"])
 

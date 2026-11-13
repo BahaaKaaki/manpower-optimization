@@ -214,6 +214,10 @@ class ReprocessRequest(BaseModel):
     # Batch-2: route an unmapped (activity, profession) pair to an existing canonical
     # family by name. Keyed by "activity|profession" to match the frontend persistence.
     payroll_pair_overrides: dict[str, str] = Field(default_factory=dict)
+    # The active BU's configuration (same shape as the upload's bu_configuration). When given,
+    # its profession / activity / job-family mappings replace the ones the upload used, e.g.
+    # after the user switches BU or imports a new configuration.
+    bu_configuration: dict[str, Any] | None = None
 
 
 class AppStore:
@@ -501,6 +505,8 @@ def _build_upload_response(processed: ProcessedWorkbook, filename: str | None) -
         "cost_columns": processed.cost_columns,
         # Suppliers / Insurers sheets: per-supplier workers and terms, mismatches, warnings.
         "suppliers": processed.suppliers,
+        # Rows left out because their Location / Working in or Profession is blank.
+        "incomplete_rows": processed.incomplete_rows,
         # R6: current per-(family, activity) headcounts so the target-mode UI can
         # pre-fill the activity inputs from the uploaded payroll.
         "family_activity_breakdown": collect_family_activity_breakdown(
@@ -588,11 +594,30 @@ def reprocess_workbook(payload: ReprocessRequest) -> dict[str, Any]:
     if store.workbook_bytes is None:
         raise HTTPException(status_code=400, detail="Upload a workbook before resolving mappings.")
     custom_specs = [spec.to_dataclass() for spec in payload.custom_families]
+    bu_config = (
+        BUConfigurationPayload.from_dict(payload.bu_configuration)
+        if payload.bu_configuration is not None
+        else None
+    )
+    if bu_config is not None and not (
+        bu_config.profession_mapping or bu_config.activity_mapping or bu_config.job_family_mapping
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "The active Business Unit has no profession / activity / job-family "
+                "mappings configured. Open the BU Configuration panel and upload "
+                "the BU's Excel before uploading a payroll."
+            ),
+        )
     try:
         store.processed = process_workbook(
             io.BytesIO(store.workbook_bytes),
             custom_families=custom_specs,
             payroll_pair_overrides=payload.payroll_pair_overrides or None,
+            activity_mapping_overrides=(bu_config.activity_mapping or None) if bu_config else None,
+            profession_mapping_overrides=(bu_config.profession_mapping or None) if bu_config else None,
+            job_family_mapping_overrides=(bu_config.job_family_mapping or None) if bu_config else None,
         )
         store.model_data = None
         store.model_metadata = None

@@ -321,6 +321,7 @@ type ScenarioControlsProps = {
   // column. When false the high-performer protection toggle is disabled and a
   // helper caption explains how to enable it.
   hasPerformanceColumn?: boolean;
+  hasTenureColumn?: boolean;
   // Families that get a "Saudization by Job Family" field, chosen in the BU configuration.
   saudizationFields?: SaudizationField[];
   // "Extra Cost ..." columns found in the uploaded payroll.
@@ -350,6 +351,7 @@ export function ScenarioControls({
   onUpdate,
   families = [],
   hasPerformanceColumn = false,
+  hasTenureColumn = true,
   saudizationFields = [],
   extraCostColumns,
   costColumns,
@@ -684,7 +686,8 @@ export function ScenarioControls({
               />
               <ToggleField
                 label="Protect tenured employees"
-                checked={settings.protect_tenured_inhouse}
+                checked={hasTenureColumn && settings.protect_tenured_inhouse}
+                disabled={!hasTenureColumn}
                 onChange={(value) => onUpdate("protect_tenured_inhouse", value)}
               />
               <NumberField
@@ -693,10 +696,17 @@ export function ScenarioControls({
                 max={60}
                 step={0.5}
                 value={settings.tenure_threshold_years}
-                disabled={!settings.protect_tenured_inhouse}
+                disabled={!hasTenureColumn || !settings.protect_tenured_inhouse}
                 suffix="years"
                 onChange={(value) => onUpdate("tenure_threshold_years", value)}
               />
+              {!hasTenureColumn ? (
+                <p className="field-caption field-caption--warn">
+                  Tenure data missing - add a <code>Hire Date</code> column (or a{" "}
+                  <code>Tenure</code> column in years) to the Inhouse sheet of the uploaded payroll
+                  to enable this protection.
+                </p>
+              ) : null}
               <SubsectionLabel>Protection by job family</SubsectionLabel>
               <FamilyRuleList
                 entries={Object.entries(familyRules?.protection ?? {})

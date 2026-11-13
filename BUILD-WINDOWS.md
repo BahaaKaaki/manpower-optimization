@@ -3,9 +3,11 @@
 This produces `Manpower Optimization_0.2.0_x64-setup.exe` — an installer you
 can run on any Windows 10/11 machine.
 
-The app is **unsigned**, so the first launch shows a Microsoft SmartScreen
-warning ("Windows protected your PC"). Click **More info** → **Run anyway**.
-After the first run, Windows trusts it.
+`desktop/src-tauri/tauri.conf.json` has a code-signing step (`signCommand`, DigiCert
+`smctl` with a certificate fingerprint). On a machine without that tool and certificate,
+remove the `signCommand` line before building; the installer is then **unsigned**, and
+the first launch shows a Microsoft SmartScreen warning ("Windows protected your PC").
+Click **More info** → **Run anyway**. After the first run, Windows trusts it.
 
 ---
 
@@ -74,9 +76,8 @@ After the build finishes, the installer is at:
 desktop/src-tauri/target/release/bundle/nsis/Manpower Optimization_0.2.0_x64-setup.exe
 ```
 
-(There is also a `.msi` next to it under `bundle/msi/` — either works. NSIS is
-smaller and installs per-user without admin rights; MSI installs system-wide
-and asks for admin.)
+Only the NSIS installer is built (`"targets": "nsis"`). It installs per user,
+without admin rights.
 
 Double-click to install. The app appears in the Start menu as **Manpower
 Optimization**.
@@ -101,6 +102,7 @@ the build script.
 Right-click the .exe → **Properties** → at the bottom, tick **Unblock** → OK.
 
 **Sidecar fails to start after install**
-Open `%LOCALAPPDATA%\com.pwc.manpower.optimization\logs\` and look at the
-most recent log. The sidecar is the FastAPI server — if it crashes, the GUI
-will sit on "Starting engine..." indefinitely.
+The sidecar is the FastAPI server; if it crashes, the GUI sits on "Starting engine..."
+indefinitely. No log file is written, so run the sidecar by hand to see its error:
+`"%LOCALAPPDATA%\Manpower Optimization\manpower-api.exe"` (the install folder may differ;
+check the Start-menu shortcut's target).

@@ -491,7 +491,8 @@ export function ResultsDashboard({
   const isTargetMode = summary.optimization_mode === "target";
   const currentPayroll = toNumber(summary.current_payroll_cost ?? optimization.metadata.current_payroll_cost);
   const optimizedPayroll = toNumber(summary.optimized_payroll ?? summary.total_cost);
-  const savingsAmount = Math.max(0, currentPayroll - optimizedPayroll);
+  // Negative when the rules cost more than today's mix, the same sign as the savings rate.
+  const savingsAmount = currentPayroll - optimizedPayroll;
   const rawSavingsFraction = summary.optimized_savings;
   const hasApiSavings =
     typeof rawSavingsFraction === "number" && Number.isFinite(rawSavingsFraction);
@@ -589,7 +590,7 @@ export function ResultsDashboard({
               status. Drops the redundant "Manpower Optimization Tool" h2 to claw back
               ~50px of vertical space so the whole summary card fits on a laptop screen. */}
           <span className={`mode-pill ${isTargetMode ? "mode-pill--target" : "mode-pill--current"}`}>
-            {isTargetMode ? "Target Manpower Plan" : "Optimize Current Payroll"}
+            {isTargetMode ? "Target Manpower Plan" : "Optimize Current Manpower"}
           </span>
           {statusTone !== "optimal" ? (
             <span className={`status-pill status-pill--${statusTone}`}>{statusDisplay}</span>
@@ -620,7 +621,7 @@ export function ResultsDashboard({
             </>
           ) : (
             <>
-              <OutputKpi label="Total Savings Achieved" value={currentPayroll ? formatCurrency(savingsAmount) : "-"} tone="accent" />
+              <OutputKpi label="Total Savings Achieved" value={currentPayroll ? formatCurrency(savingsAmount) : "-"} tone={savingsAmount < 0 ? undefined : "accent"} />
               <OutputKpi label="Savings Rate Achieved" value={currentPayroll ? formatPercent(savingsPercent) : "-"} />
               <OutputPayrollCard current={currentPayroll} optimized={optimizedPayroll} />
             </>

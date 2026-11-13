@@ -142,21 +142,19 @@ export function UserGuide({ open, onClose }: Props) {
                 <em> Keep Saudis</em> (today's Saudis stay), <em>Freeze</em> (the family stays as it
                 is), and a risk factor that replaces the overall one for that family.</dd>
 
-              <dt>pp (percentage points)</dt>
-              <dd>The absolute difference between two percentages. Saudization going from 30% to
-                35% is "+5 pp", not "+5%".</dd>
-
-              <dt>Custom configuration</dt>
-              <dd>A BU has a <em>custom</em> configuration when you've uploaded its own mapping
-                Excel. Otherwise the BU runs on the tool's defaults.</dd>
+              <dt>BU configuration</dt>
+              <dd>Each BU's own Excel: how payroll professions and locations map to job families,
+                plus ratios, cost assumptions, Saudization by family and protection. MGIC comes
+                with the tool's built-in configuration; another BU's payroll can be uploaded once
+                its configuration Excel has been uploaded.</dd>
             </dl>
           </section>
 
           <section className="user-guide-section user-guide-section--quiet">
             <p className="user-guide-footnote">
-              Stuck on a step? Each stage shows inline hints and validation. The bottom Prev / Next
-              bar lets you move freely once a stage is complete. Use Lock in the top bar to step
-              away; the password is needed to continue.
+              Stuck on a step? Each stage shows inline hints and validation. The Previous and Next
+              buttons at the bottom move between the steps you have completed. Use Lock in the top
+              bar to step away; the password is needed to continue.
             </p>
             <p className="user-guide-footnote">Manpower Optimization Tool, version {__APP_VERSION__}</p>
           </section>

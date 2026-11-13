@@ -68,18 +68,18 @@ _OUTSOURCEABILITY_VALUES = frozenset(
 
 
 def get_outsourceability_rules(overrides=None):
-    """Return the active outsourceability map, merging optional BU overrides over the
-    hardcoded defaults. Per Saad's batch-2 spec each Business Unit can override the
-    classification per family; an `overrides=None` call reproduces the legacy behavior.
+    """Return the active outsourceability map: the built-in rules with the BU's overrides on top.
 
-    Unknown families and invalid values in `overrides` are silently dropped so a stale
-    BU configuration cannot corrupt the in-process rule set."""
+    A BU's Job Families sheet can define its own family names (each BU has its own professions),
+    so an override for a family the built-in list doesn't know is kept too; it only matters when
+    the payroll maps people to that family. Invalid values are dropped so a typo can't corrupt the
+    rule set; an `overrides=None` call reproduces the built-in behaviour."""
     if not overrides:
         return dict(OUTSOURCEABILITY_RULES)
     merged = dict(OUTSOURCEABILITY_RULES)
     for family, value in overrides.items():
-        if family in OUTSOURCEABILITY_RULES and value in _OUTSOURCEABILITY_VALUES:
-            merged[family] = value
+        if isinstance(family, str) and family.strip() and value in _OUTSOURCEABILITY_VALUES:
+            merged[family.strip()] = value
     return merged
 
 

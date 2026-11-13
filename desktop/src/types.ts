@@ -97,6 +97,9 @@ export type CostColumnCheck = {
   missing: string[];
   // Subcontractor only: where insurance comes from.
   insurance?: "column" | "empty" | "missing";
+  // Outsourced workers whose insurance fell back to the supplier default (no amount in their
+  // row or in the Suppliers / Insurers sheets).
+  insurance_defaulted?: number;
 };
 
 export type CostColumnChecks = {
@@ -147,6 +150,8 @@ export type UploadResponse = {
   extra_cost_columns?: ExtraCostColumns;
   cost_columns?: CostColumnChecks;
   suppliers?: SupplierSummaryData;
+  // Rows left out because their Location / Working in or Profession is blank.
+  incomplete_rows?: { inhouse: number; subcontractor: number };
 };
 
 export type OptimizationSummary = {

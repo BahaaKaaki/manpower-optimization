@@ -330,6 +330,19 @@ export async function reprocessWithMappings(
   return parseResponse<UploadResponse>(response, "Reprocessing with new mappings failed.");
 }
 
+/**
+ * Read the uploaded payroll again with a BU configuration's mappings (after the user switches BU
+ * or imports a new configuration), without uploading the file again.
+ */
+export async function reprocessWithConfiguration(customFamilies: CustomFamilySpec[], buConfiguration: unknown) {
+  const response = await apiFetch("/workbooks/reprocess", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ custom_families: customFamilies, bu_configuration: buConfiguration }),
+  });
+  return parseResponse<UploadResponse>(response, "Reading the payroll with the new configuration failed.");
+}
+
 export async function calculateTargetSplit(settings: Settings) {
   const response = await apiFetch("/optimization/target-split", {
     method: "POST",

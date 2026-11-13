@@ -23,7 +23,17 @@ export function CostColumnsCheck({ checks }: { checks?: CostColumnChecks }) {
     ["Outsourced", checks.subcontractor?.missing ?? []],
   ];
   const missing = missingCostColumnCount(checks);
-  const insuranceNote = checks.subcontractor?.insurance ? INSURANCE_NOTES[checks.subcontractor.insurance] : undefined;
+  // Newer engines count the workers left on the supplier default (the Suppliers / Insurers
+  // sheets can supply insurance even when the payroll column is empty).
+  const defaulted = checks.subcontractor?.insurance_defaulted;
+  const insuranceNote =
+    defaulted === undefined
+      ? checks.subcontractor?.insurance
+        ? INSURANCE_NOTES[checks.subcontractor.insurance]
+        : undefined
+      : defaulted > 0
+        ? `${defaulted} outsourced worker${defaulted === 1 ? " has" : "s have"} no insurance amount in the payroll or the Suppliers / Insurers sheets, so the supplier's default insurance applies (38-50 SAR a month).`
+        : undefined;
 
   return (
     <div className="cost-check">

@@ -16,8 +16,8 @@ export function ModeSelectionWorkspace({ settings, onUpdate }: Props) {
     <section className="mode-step">
       <p className="mode-step-hint">
         Pick how the tool should optimize your workforce. You can change this any time on
-        this step. In <strong>Target Manpower Plan</strong> mode the next step lets you add
-        new job families that don't exist in your uploaded payroll.
+        this step. In <strong>Target Manpower Plan</strong> mode the next step asks for the
+        headcount you plan for each job family.
       </p>
 
       <div className="mode-card-grid" role="radiogroup" aria-label="Optimization mode">

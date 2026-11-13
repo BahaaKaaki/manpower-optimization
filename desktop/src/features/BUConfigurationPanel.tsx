@@ -7,6 +7,7 @@ import {
   type AssumptionDefaults,
 } from "../api/client";
 import { type BUConfiguration, type BusinessUnitCode, FAMILY_PROTECTION_LABELS } from "../types";
+import { migrateMgicConfiguration, mgicSeedConfiguration } from "../utils/buConfig";
 import { persistGet, persistSet } from "../utils/persistence";
 import { saudizationFieldLabel, saudizationFieldsFromConfig } from "../utils/saudization";
 
@@ -92,21 +93,7 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
             !stored.job_family_mapping ||
             Object.keys(stored.job_family_mapping).length === 0);
         if (needsMigration && fetchedDefaults) {
-          const migrated: BUConfiguration = {
-            ...stored,
-            profession_mapping:
-              stored.profession_mapping && Object.keys(stored.profession_mapping).length > 0
-                ? stored.profession_mapping
-                : { ...fetchedDefaults.profession_mapping },
-            activity_mapping:
-              stored.activity_mapping && Object.keys(stored.activity_mapping).length > 0
-                ? stored.activity_mapping
-                : { ...fetchedDefaults.activity_mapping },
-            job_family_mapping:
-              stored.job_family_mapping && Object.keys(stored.job_family_mapping).length > 0
-                ? stored.job_family_mapping
-                : { ...fetchedDefaults.job_family_mapping },
-          };
+          const migrated = migrateMgicConfiguration(stored, fetchedDefaults);
           await persistSet(configKey(buCode), migrated);
           if (cancelled) return;
           setConfig(migrated);
@@ -123,16 +110,7 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
       // just edit whichever rows they want to change. Other BUs stay empty until the
       // user uploads a configuration for them.
       if (buCode === "MGIC" && fetchedDefaults) {
-        const seeded: BUConfiguration = {
-          profession_mapping: { ...fetchedDefaults.profession_mapping },
-          activity_mapping: { ...fetchedDefaults.activity_mapping },
-          job_family_mapping: { ...fetchedDefaults.job_family_mapping },
-          outsourceability_overrides: { ...fetchedDefaults.outsourceability },
-          ratio_overrides: { ...fetchedDefaults.max_ratios },
-          driver_overrides: { ...fetchedDefaults.drivers },
-          saudi_cost_premium: 1.10,
-          outsource_cost_discount: null,
-        };
+        const seeded = mgicSeedConfiguration(fetchedDefaults);
         await persistSet(configKey(buCode), seeded);
         if (cancelled) return;
         setConfig(seeded);

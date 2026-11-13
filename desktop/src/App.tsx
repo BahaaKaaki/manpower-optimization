@@ -12,6 +12,7 @@ import {
   onUnauthorized,
   restoreResults,
   runOptimization as runOptimizationRequest,
+  reprocessWithConfiguration,
   uploadWorkbook as uploadWorkbookRequest,
 } from "./api/client";
 import { missingCostColumnCount } from "./components/CostColumnsCheck";
@@ -92,7 +93,23 @@ async function mergeActiveBUConfiguration(
     driver_overrides: Record<string, { activity: string; profession: string }[]>;
   };
 }
+import { buConfigKey, ensureMgicConfiguration, hasMappings, mappingSignature } from "./utils/buConfig";
 import { persistGet, persistSet } from "./utils/persistence";
+
+/** The settings a run used, without the BU's mapping tables (saved scenarios stay small). */
+function scenarioSettings(merged: Settings): Settings {
+  const copy: Record<string, unknown> = { ...merged };
+  for (const key of [
+    "activity_mapping",
+    "profession_mapping",
+    "job_family_mapping",
+    "driver_overrides",
+    "outsourceability_overrides",
+  ]) {
+    delete copy[key];
+  }
+  return copy as Settings;
+}
 
 const defaultSettings: Settings = {
   enforce_saudization: true,
@@ -162,6 +179,10 @@ export default function App() {
   const appliedSaudizationSignature = useRef(saudizationFieldsSignature(DEFAULT_SAUDIZATION_FIELDS));
   // Per-family protection / risk rules from the active BU's configuration (read-only here).
   const [familyRules, setFamilyRules] = useState<FamilyRules>({ protection: {}, risk: {} });
+  // The settings the last run actually used (the BU's values included), for saved scenarios.
+  const [lastRunSettings, setLastRunSettings] = useState<Settings | null>(null);
+  // Which BU and mapping tables the payroll on screen was read with (null = no payroll).
+  const uploadSignatureRef = useRef<string | null>(null);
 
   // Any 401 from the engine (session expired, engine restarted) brings the lock back.
   useEffect(() => {
@@ -213,7 +234,19 @@ export default function App() {
         cancelled = true;
       };
     }
-    void persistGet<BUConfiguration | null>(`bu:${activeBU}:configuration`, null).then((stored) => {
+    const bu = activeBU;
+    void (async () => {
+      let stored = await persistGet<BUConfiguration | null>(buConfigKey(bu), null);
+      // MGIC ships with the tool's built-in configuration: save it on first use, so a fresh
+      // install can upload MGIC's payroll without opening its panel first. That needs the
+      // engine, so it waits until the tool is unlocked.
+      if (bu === "MGIC" && !hasMappings(stored) && apiReady && !locked) {
+        try {
+          stored = await ensureMgicConfiguration();
+        } catch {
+          // The Configuration panel seeds it too; the upload screen says what to do.
+        }
+      }
       if (cancelled) return;
       // The configuration decides which Saudization fields show. Reset their values only
       // when the list itself changed, so closing the panel doesn't wipe on-screen edits.
@@ -225,18 +258,20 @@ export default function App() {
         setSaudizationFields(fields);
         setSettings((current) => ({ ...current, family_saudization_rates: defaultSaudizationRates(fields) }));
       }
-      const configured = Boolean(
-        stored &&
-          ((stored.profession_mapping && Object.keys(stored.profession_mapping).length > 0) ||
-            (stored.activity_mapping && Object.keys(stored.activity_mapping).length > 0) ||
-            (stored.job_family_mapping && Object.keys(stored.job_family_mapping).length > 0)),
-      );
+      const configured = hasMappings(stored);
       setIsBUConfigured(configured);
-    });
+      // The payroll on screen was read with another BU's (or an older) configuration: read it
+      // again with this one, so its job families match the rules the next run uses.
+      const mappings = mappingSignature(bu, stored);
+      if (uploadSignatureRef.current !== null && uploadSignatureRef.current !== mappings) {
+        uploadSignatureRef.current = mappings;
+        void rereadPayroll(bu, configured ? stored : null);
+      }
+    })();
     return () => {
       cancelled = true;
     };
-  }, [activeBU, configuringBU]);
+  }, [activeBU, configuringBU, apiReady, locked]);
 
 
   // With BU Excel owning all mappings, the workflow has no separate "Mappings" stage.
@@ -400,6 +435,7 @@ export default function App() {
 
   function restorePreviousScenarioInternal(payload: OptimizationResponse) {
     setOptimization(payload);
+    setLastRunSettings(null);
     setDetailTab("insights");
     setActiveStage("results");
     setStatus("Previous results restored");
@@ -428,6 +464,10 @@ export default function App() {
     if (payload.has_performance_column === false && settings.protect_high_performers) {
       updateSetting("protect_high_performers", false);
     }
+    // Same for tenure protection: it needs a Hire Date (or tenure) column in the Inhouse sheet.
+    if (!payload.tenure_source_column && settings.protect_tenured_inhouse) {
+      updateSetting("protect_tenured_inhouse", false);
+    }
     // R6: seed the target-mode activity plan from the uploaded payroll's current
     // per-(family, activity) headcounts. The user then edits only the cells that
     // change; the full map is sent on optimize so driver-based minimums (Safety
@@ -440,6 +480,41 @@ export default function App() {
         seeded[family] = { ...byActivity };
       }
       updateSetting("target_activity_splits", seeded);
+    }
+  }
+
+  // Read the uploaded payroll again after the BU (or its configuration) changed. Without a
+  // configuration the payroll can't be read with this BU's rules, so it is cleared instead.
+  async function rereadPayroll(bu: BusinessUnitCode, config: BUConfiguration | null) {
+    setOptimization(null);
+    setRestoredOptimization(null);
+    setLastRunSettings(null);
+    setTargetRows([]);
+    const buName = BUSINESS_UNITS.find((unit) => unit.code === bu)?.name ?? bu;
+    if (!config) {
+      uploadSignatureRef.current = null;
+      setUploadInfo(null);
+      setUnmappedPairs([]);
+      setStatus(`Configure ${buName}, then upload its payroll`);
+      return;
+    }
+    setBusyAction("upload");
+    setError(null);
+    try {
+      setStatus("Reading the payroll again...");
+      const payload = await reprocessWithConfiguration(settings.custom_families, config);
+      consumeUploadResponse(payload);
+      const unresolved = payload.unmapped_pairs?.length ?? 0;
+      setStatus(
+        unresolved > 0
+          ? `${unresolved} unmapped role${unresolved === 1 ? "" : "s"} - update BU Excel`
+          : `Payroll read with ${buName}'s configuration`,
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+      setStatus("Action failed");
+    } finally {
+      setBusyAction(null);
     }
   }
 
@@ -462,6 +537,7 @@ export default function App() {
         : null;
       const payload = await uploadWorkbookRequest(file, settings.custom_families, buConfiguration);
       consumeUploadResponse(payload);
+      uploadSignatureRef.current = mappingSignature(activeBU, buConfiguration);
       setUploadError(null);
       setTargetRows([]);
       setOptimization(null);
@@ -516,6 +592,7 @@ export default function App() {
       setStatus("Running optimization...");
       const payload = await runOptimizationRequest(settingsWithBU);
       setOptimization(payload);
+      setLastRunSettings(scenarioSettings(settingsWithBU));
       setDetailTab("insights");
       setActiveStage("results");
       setStatus("Optimization complete");
@@ -628,7 +705,7 @@ export default function App() {
           onDetailTabChange={setDetailTab}
           debugEnabled={debugEnabled}
           bu={activeBU}
-          settings={settings}
+          settings={lastRunSettings ?? settings}
           payrollFile={uploadInfo?.filename ?? null}
           onUseScenarioSettings={(saved) => {
             // Keep the families defined in the app; take every assumption from the scenario.
@@ -673,6 +750,7 @@ export default function App() {
               onUpdate={updateSetting}
               families={uploadInfo.families ?? []}
               hasPerformanceColumn={uploadInfo.has_performance_column ?? false}
+              hasTenureColumn={Boolean(uploadInfo.tenure_source_column)}
               saudizationFields={saudizationFields}
               extraCostColumns={uploadInfo.extra_cost_columns}
               costColumns={uploadInfo.cost_columns}

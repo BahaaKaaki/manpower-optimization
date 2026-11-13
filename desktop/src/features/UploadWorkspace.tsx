@@ -51,19 +51,25 @@ function ValidationFeedback({
 }) {
   const isMissingSheets = error.toLowerCase().includes("missing required sheet");
   const isMissingColumns = error.toLowerCase().includes("missing required column");
-  const isInvalidFile = error.toLowerCase().includes("could not read");
+  const isInvalidFile =
+    error.toLowerCase().includes("could not read") || error.toLowerCase().includes("must be an .xlsx");
+  const isEmpty = error.toLowerCase().includes("both sheets are empty");
 
   const title = isInvalidFile
     ? "Invalid file format"
     : isMissingSheets
       ? "Workbook structure issue"
-      : "Missing data fields";
+      : isEmpty
+        ? "No employee data"
+        : "Missing data fields";
 
   const subtitle = isInvalidFile
-    ? "The file could not be read as an Excel workbook"
+    ? "The file could not be read as an .xlsx Excel workbook"
     : isMissingSheets
       ? "Required worksheet tabs are missing from the file"
-      : "Some required columns were not found in the data";
+      : isEmpty
+        ? "The Inhouse and Subcontractor sheets have no employee rows"
+        : "Some required columns were not found in the data";
 
   return (
     <div className="validation-card">
@@ -101,6 +107,13 @@ function ValidationFeedback({
               Required columns present in each sheet
             </div>
           )}
+
+          {isEmpty ? (
+            <div className="validation-check check-fail">
+              <span className="validation-check-icon">×</span>
+              Employee rows in at least one sheet
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -332,6 +345,9 @@ export function UploadWorkspace({
     );
   }
 
+  const incompleteRows =
+    (uploadInfo.incomplete_rows?.inhouse ?? 0) + (uploadInfo.incomplete_rows?.subcontractor ?? 0);
+
   return (
     <section className={`baseline-grid${debugEnabled ? "" : " baseline-grid--single"}`}>
       <div className="card">
@@ -350,6 +366,14 @@ export function UploadWorkspace({
           <MetricCard label="Outsourced" value={formatNumber(uploadInfo.subcontractor_count, 0)} />
           <MetricCard label="Job families" value={formatNumber(uploadInfo.job_family_count, 0)} />
         </div>
+        {incompleteRows > 0 ? (
+          <p className="field-caption field-caption--warn">
+            {incompleteRows} row{incompleteRows === 1 ? " has" : "s have"} no Location (Working in
+            for outsourced staff) or Profession, so {incompleteRows === 1 ? "it was" : "they were"}{" "}
+            left out of these totals and the model. Fill {incompleteRows === 1 ? "it" : "them"} in
+            and upload again.
+          </p>
+        ) : null}
 
         <div className="data-health-extra">
           <div className="data-health-extra-head">
