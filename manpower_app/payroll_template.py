@@ -14,20 +14,22 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from manpower_app.costs import EXTRA_COST_TEMPLATE_COLUMNS
+from manpower_app.payroll_schema import (
+    INHOUSE_COST_COLUMNS as INHOUSE_COST_SCHEMA,
+    INSURANCE_COLUMN,
+    SERVICE_MARGIN_COLUMN,
+    SUBCONTRACTOR_BASE_COST_COLUMNS,
+    column_headers,
+)
 from manpower_app.pipeline import REQUIRED_INHOUSE_COLUMNS, REQUIRED_SUBCONTRACTOR_COLUMNS
 
-# Monthly SAR per employee. Header spellings match what the cost engine looks up.
-INHOUSE_COST_COLUMNS = [
-    "Basic", "Housing Paid", "Housing Unpaid", "Tickt Paid", "Tickt Unpaid",
-    "Trans Paid", "Trans.Unpaid", "Medical Paid", "Med.Unpaid", "Vac. Paid", "Vac. Unpaid",
-    "EOS Paid", "EOS Unpaid", "CO Social", "Food Paid", "Food Unpaid", "Iqama",
-    "Paid Before", "Bonus", "Other Paid", "Other Accrude", "Tel. Accrued", "Tel. Paid",
-    "Value O.T (SAR)",
-]
+# Monthly SAR per employee. Same list (and spellings) the cost engine adds up.
+INHOUSE_COST_COLUMNS = column_headers(INHOUSE_COST_SCHEMA)
 INHOUSE_OPTIONAL_COLUMNS = ["Hire Date", "Manpower Performance"]
 SUBCONTRACTOR_COST_COLUMNS = [
-    "Housing Paid", "Trans Paid", "Food", "Gosi", "Value O.T (SAR)", "Government Fees",
-    "E.O.S monthly", "Insurance Costs", "Service Margin",
+    *column_headers(SUBCONTRACTOR_BASE_COST_COLUMNS),
+    INSURANCE_COLUMN.header,
+    SERVICE_MARGIN_COLUMN.header,
 ]
 SUBCONTRACTOR_OPTIONAL_COLUMNS = ["Hire Date", "Sponser"]
 

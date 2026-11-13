@@ -5,6 +5,12 @@ from collections.abc import Iterable, Sequence
 
 import pandas as pd
 
+from manpower_app.payroll_schema import (
+    INHOUSE_COST_COLUMNS,
+    INSURANCE_COLUMN,
+    SERVICE_MARGIN_COLUMN,
+    SUBCONTRACTOR_BASE_COST_COLUMNS,
+)
 from manpower_app.utils import get_numeric_from_row, is_blank, normalize_lookup_text, safe_numeric
 
 
@@ -85,16 +91,14 @@ def calculate_outsource_employee_cost(
 ):
     cost = calculate_outsource_base_employee_cost(row, extra_cost_columns=extra_cost_columns)
 
-    insurance_cost = get_numeric_from_row(
-        row,
-        # "Insurance" is the header in CPC's ERP export; blank or 0 falls back to the supplier default.
-        ["Insurance Costs", "Insurance Cost", "Medical Insurance Cost", "Medical Insurance", "Insurance"],
-    )
+    # "Insurance" is the header in CPC's ERP export; blank or 0 falls back to the supplier default.
+    insurance_cost = get_numeric_from_row(row, INSURANCE_COLUMN.candidates)
     cost += insurance_cost if insurance_cost > 0 else get_insurance_cost(row.get("Sponser"))
 
-    service_margin = safe_numeric(row.get(service_fee_column)) if service_fee_column else get_numeric_from_row(
-        row,
-        ["Service Margin", "Service Fee", "Service Fees", "Service Charge"],
+    service_margin = (
+        safe_numeric(row.get(service_fee_column))
+        if service_fee_column
+        else get_numeric_from_row(row, SERVICE_MARGIN_COLUMN.candidates)
     )
     # The `negotiated_service_margin` flag historically capped the workbook's per-row
     # margin at 500 SAR (the assumed "negotiated floor"). That floor is now the user's
@@ -109,49 +113,13 @@ def calculate_outsource_base_employee_cost(row, extra_cost_columns: Sequence = (
     """Outsourced cost before insurance and service margin. Extra cost columns are part of
     the base, so they still apply when the user switches to negotiated rates."""
     return sum(
-        get_numeric_from_row(row, [column])
-        for column in [
-            "Basic",
-            "Housing Paid",
-            "Trans Paid",
-            "Food",
-            "Gosi",
-            "Value O.T (SAR)",
-            "Government Fees",
-            "E.O.S monthly",
-        ]
+        get_numeric_from_row(row, column.candidates) for column in SUBCONTRACTOR_BASE_COST_COLUMNS
     ) + extra_cost_amount(row, extra_cost_columns)
 
 
 def calculate_inhouse_fully_loaded_employee_cost(row, extra_cost_columns: Sequence = ()):
     cost = extra_cost_amount(row, extra_cost_columns) + sum(
-        get_numeric_from_row(row, candidates)
-        for candidates in [
-            ["Value O.T (SAR)", "Value O.T", "O.T Value"],
-            ["Basic"],
-            ["Housing Paid"],
-            ["Housing Unpaid"],
-            ["Tickt Paid"],
-            ["Tickt Unpaid"],
-            ["Trans Paid", "Trans. Paid"],
-            ["Trans.Unpaid", "Trans. Unpaid"],
-            ["Medical Paid"],
-            ["Med.Unpaid", "Med. Unpaid"],
-            ["Vac. Paid"],
-            ["Vac. Unpaid"],
-            ["EOS Paid"],
-            ["EOS Unpaid"],
-            ["CO Social"],
-            ["Food Paid"],
-            ["Food Unpaid"],
-            ["Iqama"],
-            ["Paid Before"],
-            ["Bonus"],
-            ["Other Paid"],
-            ["Other Accrude", "Other Accrued"],
-            ["Te. Accrued", "Tel. Accrued"],
-            ["Tel.Paid", "Tel. Paid"],
-        ]
+        get_numeric_from_row(row, column.candidates) for column in INHOUSE_COST_COLUMNS
     )
 
     return cost

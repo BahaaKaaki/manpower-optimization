@@ -86,6 +86,21 @@ export type ExtraCostColumns = {
   subcontractor: ExtraCostColumn[];
 };
 
+// Standard cost columns the payroll lacks (they count as 0), per sheet.
+export type CostColumnCheck = {
+  expected: number;
+  missing: string[];
+  // Subcontractor only: where insurance comes from.
+  insurance?: "column" | "empty" | "missing";
+};
+
+export type CostColumnChecks = {
+  inhouse?: CostColumnCheck;
+  subcontractor?: CostColumnCheck;
+};
+
+export type InfeasibilityReason = { family: string | null; message: string };
+
 export type UploadResponse = {
   filename: string;
   job_family_count: number;
@@ -103,6 +118,7 @@ export type UploadResponse = {
   family_activity_breakdown?: Record<string, Record<string, number>>;
   families?: FamilySummary[];
   extra_cost_columns?: ExtraCostColumns;
+  cost_columns?: CostColumnChecks;
 };
 
 export type OptimizationSummary = {
@@ -133,6 +149,9 @@ export type OptimizationMetadata = {
   tenure_constraint_active?: boolean;
   risk_formula?: string;
   extra_cost_columns?: { inhouse: string[]; subcontractor: string[] };
+  missing_cost_columns?: { inhouse?: string[]; subcontractor?: string[] };
+  // Non-empty when the rules can't all be met (the results then show today's mix).
+  infeasibility_reasons?: InfeasibilityReason[];
 };
 
 export type OptimizationResponse = {

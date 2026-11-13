@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import pulp
 
@@ -137,48 +138,38 @@ def _calculate_total_payroll(data, outsourced_cost_column):
     )
 
 
-def solve_optimization(
-    data,
+@dataclass(frozen=True)
+class FamilyBounds:
+    """The limits the solver works within for one job family. The diagnosis of an
+    infeasible run uses the same object, so its explanation matches what the solver saw."""
+
+    family: str
+    total: int
+    max_outsourced: int
+    saudi_lb: int
+    saudi_ub: int | None
+    non_saudi_lb: int
+    non_saudi_ub: int | None
+    minimum_inhouse: int
+    risk: float
+    family_rate: float | None
+
+
+def _strict_zero_saudi(
     *,
     enforce_saudization,
     saudization_rate,
     can_reduce_current_saudi,
     tenure_constraint_active,
-    profession_saudization_rates,
-    protect_current_saudi_percent=None,
-):
-    """Solve the manpower optimization LP and write final headcount columns onto ``data``.
-
-    For each job-family row decide three integer counts that minimize total
-    payroll cost subject to:
-
-    * ``Outsourced + NonSaudi + Saudi == Current Headcount`` (per row)
-    * ``Outsourced * (1 - risk) + NonSaudi + Saudi >= Minimum Headcount Needed`` (per row)
-    * ``Outsourced <= max_outsourced_allowed`` (driven by Outsourceability Type / Outsourced v1 cap)
-    * ``Saudi >= current_saudi`` when ``can_reduce_current_saudi`` is False
-    * ``Saudi >= tenured_saudi``, ``NonSaudi >= tenured_non_saudi`` when ``tenure_constraint_active`` is True
-    * ``sum(Saudi) >= rate * sum(Saudi + NonSaudi)`` when ``enforce_saudization`` is True
-    * ``Saudi_i >= profession_rate * (Saudi_i + NonSaudi_i)`` for each job family that has a
-      profession rate set in ``profession_saudization_rates``
-
-    Returns ``(data, total_payroll, status)``. On a non-Optimal solver status the function
-    falls back to the current state (Current Outsourced / In-House Non-Saudi / Total Saudi).
-    """
-    data = data.copy()
-    outsourced_cost_column = _outsourced_cost_column(data)
-
-    prob = pulp.LpProblem("Manpower_Optimization", pulp.LpMinimize)
-    outsourced_vars: list[pulp.LpVariable] = []
-    non_saudi_vars: list[pulp.LpVariable] = []
-    saudi_vars: list[pulp.LpVariable] = []
-
+    protect_current_saudi_percent,
+) -> bool:
     # "Strict zero Saudi" applies when the user explicitly drops Saudization to 0
     # AND allows reducing current Saudis. Without this, the LP keeps existing
     # Saudis whenever they happen to be cheaper — confusing to users who set
     # 0% expecting "no Saudis". Tenure protection still wins (no eviction of
     # tenured staff). Explicit dynamic protection (>0%) also takes precedence —
     # the user can't simultaneously ask to keep 60% of Saudis AND drive to zero.
-    strict_zero_saudi = (
+    return bool(
         enforce_saudization
         and safe_numeric(saudization_rate) <= 0
         and can_reduce_current_saudi
@@ -189,7 +180,27 @@ def solve_optimization(
         )
     )
 
-    for i, row in data.iterrows():
+
+def family_bounds(
+    data,
+    *,
+    enforce_saudization,
+    saudization_rate,
+    can_reduce_current_saudi,
+    tenure_constraint_active,
+    profession_saudization_rates,
+    protect_current_saudi_percent=None,
+) -> list[FamilyBounds]:
+    """Per-family bounds, one per row of ``data`` in row order."""
+    strict_zero_saudi = _strict_zero_saudi(
+        enforce_saudization=enforce_saudization,
+        saudization_rate=saudization_rate,
+        can_reduce_current_saudi=can_reduce_current_saudi,
+        tenure_constraint_active=tenure_constraint_active,
+        protect_current_saudi_percent=protect_current_saudi_percent,
+    )
+    bounds: list[FamilyBounds] = []
+    for _, row in data.iterrows():
         total_headcount = int(safe_numeric(row["Current Headcount"]))
         family = row.get("Job Family")
         profession_rate = profession_saudization_rates.get(normalize_lookup_text(family))
@@ -252,25 +263,89 @@ def solve_optimization(
             if saudi_ub == 0 and saudi_lb > 0:
                 saudi_ub = None
 
-        outsourced = pulp.LpVariable(f"Outsourced_{i}", lowBound=0, upBound=max_outsourced, cat="Integer")
-        non_saudi = pulp.LpVariable(f"NonSaudi_{i}", lowBound=non_saudi_lb, upBound=non_saudi_ub, cat="Integer")
-        saudi = pulp.LpVariable(f"Saudi_{i}", lowBound=saudi_lb, upBound=saudi_ub, cat="Integer")
+        bounds.append(
+            FamilyBounds(
+                family=str(family),
+                total=total_headcount,
+                max_outsourced=max_outsourced,
+                saudi_lb=saudi_lb,
+                saudi_ub=saudi_ub,
+                non_saudi_lb=non_saudi_lb,
+                non_saudi_ub=non_saudi_ub,
+                minimum_inhouse=_minimum_inhouse_required(row),
+                risk=_risk_factor(row),
+                family_rate=safe_numeric(profession_rate) if profession_rate is not None else None,
+            )
+        )
+    return bounds
 
+
+def _add_family(prob, bounds: FamilyBounds, index: int):
+    """Add one family's variables and per-family constraints; returns (O, NS, S)."""
+    outsourced = pulp.LpVariable(f"Outsourced_{index}", lowBound=0, upBound=bounds.max_outsourced, cat="Integer")
+    non_saudi = pulp.LpVariable(
+        f"NonSaudi_{index}", lowBound=bounds.non_saudi_lb, upBound=bounds.non_saudi_ub, cat="Integer"
+    )
+    saudi = pulp.LpVariable(f"Saudi_{index}", lowBound=bounds.saudi_lb, upBound=bounds.saudi_ub, cat="Integer")
+    prob += outsourced + non_saudi + saudi == bounds.total, f"Total_Headcount_{index}"
+    prob += (
+        outsourced * (1 - bounds.risk) + non_saudi + saudi >= bounds.minimum_inhouse,
+        f"Risk_Adjusted_Minimum_{index}",
+    )
+    if bounds.family_rate is not None:
+        prob += saudi >= bounds.family_rate * (saudi + non_saudi), f"Profession_Saudization_{index}"
+    return outsourced, non_saudi, saudi
+
+
+def solve_optimization(
+    data,
+    *,
+    enforce_saudization,
+    saudization_rate,
+    can_reduce_current_saudi,
+    tenure_constraint_active,
+    profession_saudization_rates,
+    protect_current_saudi_percent=None,
+):
+    """Solve the manpower optimization LP and write final headcount columns onto ``data``.
+
+    For each job-family row decide three integer counts that minimize total
+    payroll cost subject to:
+
+    * ``Outsourced + NonSaudi + Saudi == Current Headcount`` (per row)
+    * ``Outsourced * (1 - risk) + NonSaudi + Saudi >= Minimum Headcount Needed`` (per row)
+    * ``Outsourced <= max_outsourced_allowed`` (driven by Outsourceability Type / Outsourced v1 cap)
+    * ``Saudi >= current_saudi`` when ``can_reduce_current_saudi`` is False
+    * ``Saudi >= tenured_saudi``, ``NonSaudi >= tenured_non_saudi`` when ``tenure_constraint_active`` is True
+    * ``sum(Saudi) >= rate * sum(Saudi + NonSaudi)`` when ``enforce_saudization`` is True
+    * ``Saudi_i >= profession_rate * (Saudi_i + NonSaudi_i)`` for each job family that has a
+      profession rate set in ``profession_saudization_rates``
+
+    Returns ``(data, total_payroll, status)``. On a non-Optimal solver status the function
+    falls back to the current state (Current Outsourced / In-House Non-Saudi / Total Saudi);
+    ``explain_infeasibility`` says why.
+    """
+    data = data.copy()
+    outsourced_cost_column = _outsourced_cost_column(data)
+    bounds = family_bounds(
+        data,
+        enforce_saudization=enforce_saudization,
+        saudization_rate=saudization_rate,
+        can_reduce_current_saudi=can_reduce_current_saudi,
+        tenure_constraint_active=tenure_constraint_active,
+        profession_saudization_rates=profession_saudization_rates,
+        protect_current_saudi_percent=protect_current_saudi_percent,
+    )
+
+    prob = pulp.LpProblem("Manpower_Optimization", pulp.LpMinimize)
+    outsourced_vars: list[pulp.LpVariable] = []
+    non_saudi_vars: list[pulp.LpVariable] = []
+    saudi_vars: list[pulp.LpVariable] = []
+    for index, family in enumerate(bounds):
+        outsourced, non_saudi, saudi = _add_family(prob, family, index)
         outsourced_vars.append(outsourced)
         non_saudi_vars.append(non_saudi)
         saudi_vars.append(saudi)
-
-        prob += outsourced + non_saudi + saudi == total_headcount, f"Total_Headcount_{i}"
-
-        minimum_inhouse = _minimum_inhouse_required(row)
-        risk = _risk_factor(row)
-        prob += outsourced * (1 - risk) + non_saudi + saudi >= minimum_inhouse, f"Risk_Adjusted_Minimum_{i}"
-
-        profession_rate = profession_saudization_rates.get(
-            normalize_lookup_text(row.get("Job Family"))
-        )
-        if profession_rate is not None:
-            prob += saudi >= safe_numeric(profession_rate) * (saudi + non_saudi), f"Profession_Saudization_{i}"
 
     prob += pulp.lpSum(
         data.iloc[i][outsourced_cost_column] * outsourced_vars[i]
@@ -298,3 +373,126 @@ def solve_optimization(
 
     data = _clamp_results_to_valid_ranges(data)
     return data, _calculate_total_payroll(data, outsourced_cost_column), status
+
+
+# ── Why a run is infeasible ──────────────────────────────────────────────────
+
+
+def _percent(rate: float) -> str:
+    value = rate * 100
+    return f"{value:.0f}%" if abs(value - round(value)) < 0.05 else f"{value:.1f}%"
+
+
+def _solves(prob) -> bool:
+    prob.solve(pulp.PULP_CBC_CMD(msg=0))
+    return pulp.LpStatus[prob.status] == "Optimal"
+
+
+def _family_feasible(bounds: FamilyBounds) -> bool:
+    prob = pulp.LpProblem("Family_Check", pulp.LpMinimize)
+    outsourced, _, _ = _add_family(prob, bounds, 0)
+    prob += outsourced  # any objective; only feasibility matters
+    return _solves(prob)
+
+
+def _explain_family(b: FamilyBounds) -> str:
+    name = b.family
+    if b.saudi_lb + b.non_saudi_lb > b.total:
+        return (
+            f"{name}: the protections keep {b.saudi_lb} Saudis and {b.non_saudi_lb} non-Saudis, "
+            f"more than its {b.total} people."
+        )
+    rate = b.family_rate or 0.0
+    if rate > 0 and b.non_saudi_lb > 0:
+        if rate >= 1:
+            return (
+                f"{name}: a 100% Saudi minimum means every in-house person must be Saudi, but "
+                f"{b.non_saudi_lb} non-Saudis are protected."
+            )
+        needed = math.ceil(rate / (1 - rate) * b.non_saudi_lb - 1e-9)
+        if needed + b.non_saudi_lb > b.total:
+            return (
+                f"{name}: a {_percent(rate)} Saudi minimum next to {b.non_saudi_lb} protected "
+                f"non-Saudis needs {needed} Saudis, but the family has {b.total} people."
+            )
+    if rate > 0 and b.saudi_ub == 0:
+        return f"{name}: it has a {_percent(rate)} Saudi minimum but Saudis are capped at 0."
+    return f"{name}: its protections and minimums can't all be met with {b.total} people."
+
+
+def _overall_rate_reachable(bounds: list[FamilyBounds], rate: float) -> bool:
+    prob = pulp.LpProblem("Overall_Check", pulp.LpMinimize)
+    saudis, non_saudis = [], []
+    for index, family in enumerate(bounds):
+        _, non_saudi, saudi = _add_family(prob, family, index)
+        saudis.append(saudi)
+        non_saudis.append(non_saudi)
+    prob += pulp.lpSum(saudis) >= rate * pulp.lpSum(saudis + non_saudis), "Global_Saudization_Rate"
+    prob += pulp.lpSum(saudis)
+    return _solves(prob)
+
+
+def _max_overall_saudization(bounds: list[FamilyBounds]) -> float | None:
+    """Highest overall Saudization (in-house) these per-family limits allow, to 0.1%."""
+    if not _overall_rate_reachable(bounds, 0.0):
+        return None
+    low, high = 0.0, 1.0
+    if _overall_rate_reachable(bounds, high):
+        return high
+    for _ in range(11):
+        middle = (low + high) / 2
+        if _overall_rate_reachable(bounds, middle):
+            low = middle
+        else:
+            high = middle
+    return low
+
+
+def explain_infeasibility(
+    data,
+    *,
+    enforce_saudization,
+    saudization_rate,
+    can_reduce_current_saudi,
+    tenure_constraint_active,
+    profession_saudization_rates,
+    protect_current_saudi_percent=None,
+) -> list[dict[str, str | None]]:
+    """Plain-language reasons a run had no solution: per family when one family's own rules
+    conflict, otherwise the overall Saudization rate vs. the most the protections allow.
+    Each reason is ``{"family": name or None, "message": text}``."""
+    bounds = family_bounds(
+        data,
+        enforce_saudization=enforce_saudization,
+        saudization_rate=saudization_rate,
+        can_reduce_current_saudi=can_reduce_current_saudi,
+        tenure_constraint_active=tenure_constraint_active,
+        profession_saudization_rates=profession_saudization_rates,
+        protect_current_saudi_percent=protect_current_saudi_percent,
+    )
+    reasons = [
+        {"family": family.family, "message": _explain_family(family)}
+        for family in bounds
+        if not _family_feasible(family)
+    ]
+    if reasons:
+        return reasons
+    rate = safe_numeric(saudization_rate)
+    if enforce_saudization and rate > 0:
+        best = _max_overall_saudization(bounds)
+        if best is not None and best + 1e-9 < rate:
+            return [{
+                "family": None,
+                "message": (
+                    f"The overall Saudization rate of {_percent(rate)} can't be reached with these "
+                    f"protections and family minimums: the most this workforce can reach is about "
+                    f"{_percent(best)}. Lower the overall rate or relax a protection."
+                ),
+            }]
+    return [{
+        "family": None,
+        "message": (
+            "No mix meets every rule at once. Relax one protection or minimum at a time to find "
+            "the one in conflict."
+        ),
+    }]

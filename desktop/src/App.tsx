@@ -14,6 +14,7 @@ import {
   runOptimization as runOptimizationRequest,
   uploadWorkbook as uploadWorkbookRequest,
 } from "./api/client";
+import { missingCostColumnCount } from "./components/CostColumnsCheck";
 import { AppShell, type StageBadge } from "./features/AppShell";
 import { AssumptionsPanel } from "./features/AssumptionsPanel";
 import { BUConfigurationPanel } from "./features/BUConfigurationPanel";
@@ -275,6 +276,9 @@ export default function App() {
     // badge anymore.
     if (uploadInfo && unmappedPairs.length > 0) {
       badges.upload = { label: `${unmappedPairs.length} unmapped`, tone: "danger" };
+    } else if (uploadInfo && missingCostColumnCount(uploadInfo.cost_columns) > 0) {
+      const missing = missingCostColumnCount(uploadInfo.cost_columns);
+      badges.upload = { label: `${missing} cost column${missing === 1 ? "" : "s"} missing`, tone: "warning" };
     }
 
     if (activeBU) {
@@ -649,6 +653,7 @@ export default function App() {
               hasPerformanceColumn={uploadInfo.has_performance_column ?? false}
               saudizationFields={saudizationFields}
               extraCostColumns={uploadInfo.extra_cost_columns}
+              costColumns={uploadInfo.cost_columns}
             />
           ) : null}
 

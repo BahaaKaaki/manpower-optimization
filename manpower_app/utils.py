@@ -94,6 +94,20 @@ def _build_row_column_resolvers(columns: tuple[str, ...]):
     return normalized, compact
 
 
+def find_column(columns, candidates):
+    """The first header in ``columns`` matching one of ``candidates`` (case, spaces and
+    punctuation ignored), or None. Same matching the cost engine uses per row."""
+    normalized_columns, compact_columns = _build_row_column_resolvers(tuple(columns))
+    for candidate in candidates:
+        normalized_candidate = normalize_lookup_text(candidate).replace("_", " ")
+        column = normalized_columns.get(normalized_candidate)
+        if column is None:
+            column = compact_columns.get(_NON_ALNUM_RE.sub("", normalize_lookup_text(candidate)))
+        if column is not None:
+            return column
+    return None
+
+
 def get_numeric_from_row(row, candidates):
     normalized_columns, compact_columns = _build_row_column_resolvers(tuple(row.index))
     for candidate in candidates:
