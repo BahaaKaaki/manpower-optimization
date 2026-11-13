@@ -33,6 +33,13 @@ def _outsourced_cost_column(data):
     return "Avg Cost Outsourced"
 
 
+def _solver_count(var) -> int:
+    """Headcount from an integer LP variable. CBC can return 2.9999999 for 3, which int()
+    would truncate to 2 (moving a person between categories); round instead."""
+    value = var.varValue
+    return max(0, int(round(value))) if value is not None else 0
+
+
 def _risk_factor(row):
     risk_factor = safe_numeric(row.get("Risk Factor", 0.25))
     return max(0.0, min(1.0, risk_factor))
@@ -281,9 +288,9 @@ def solve_optimization(
     status = pulp.LpStatus[prob.status]
 
     if status == "Optimal":
-        data[OUTSOURCED_COLUMN] = [int(var.varValue) for var in outsourced_vars]
-        data[IN_HOUSE_NON_SAUDI_COLUMN] = [int(var.varValue) for var in non_saudi_vars]
-        data[IN_HOUSE_SAUDI_COLUMN] = [int(var.varValue) for var in saudi_vars]
+        data[OUTSOURCED_COLUMN] = [_solver_count(var) for var in outsourced_vars]
+        data[IN_HOUSE_NON_SAUDI_COLUMN] = [_solver_count(var) for var in non_saudi_vars]
+        data[IN_HOUSE_SAUDI_COLUMN] = [_solver_count(var) for var in saudi_vars]
     else:
         data[OUTSOURCED_COLUMN] = data["Current Outsourced Count"].apply(lambda x: int(safe_numeric(x)))
         data[IN_HOUSE_NON_SAUDI_COLUMN] = data["Current In-House Non-Saudi Count"].apply(lambda x: int(safe_numeric(x)))

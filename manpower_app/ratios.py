@@ -184,8 +184,10 @@ def calculate_driver_values(mapped_workforce_df, driver_overrides=None):
 
     `driver_overrides` is the batch-2 per-BU configuration field. It maps
     `<supervisor family>` to a list of `{activity, profession}` dicts. When supplied
-    for a family, the row count is `len(rows where activity in ACTs and profession in PROFs)`
-    matching any of the entries. Families not in the override map fall back to the
+    for a family, the driver is the number of rows that match AT LEAST ONE entry, each
+    entry matched as a pair (a blank activity or profession means "any"). Rows from
+    different entries are never mixed: (Quarries, Welder) + (Factory, Operator) does not
+    count Quarries Operators. Families not in the override map fall back to the
     hardcoded mapping that follows."""
     def count_rows(activity=None, professions=None, job_family=None, job_families=None):
         df = mapped_workforce_df
@@ -201,16 +203,21 @@ def calculate_driver_values(mapped_workforce_df, driver_overrides=None):
 
     def count_from_override(entries):
         df = mapped_workforce_df
-        if not entries:
+        if not entries or df.empty:
             return 0
-        activities = {e.get("activity") for e in entries if e.get("activity")}
-        professions = {e.get("profession") for e in entries if e.get("profession")}
-        subset = df
-        if activities:
-            subset = subset[subset["Activity_Standardized"].isin(activities)]
-        if professions:
-            subset = subset[subset["Profession_Standardized"].isin(professions)]
-        return int(len(subset))
+        matched = pd.Series(False, index=df.index)
+        for entry in entries:
+            activity = str(entry.get("activity") or "").strip()
+            profession = str(entry.get("profession") or "").strip()
+            if not activity and not profession:
+                continue
+            pair = pd.Series(True, index=df.index)
+            if activity:
+                pair &= df["Activity_Standardized"] == activity
+            if profession:
+                pair &= df["Profession_Standardized"] == profession
+            matched |= pair
+        return int(matched.sum())
 
     driver_values = {
         "Quarries Foreman": count_rows(
