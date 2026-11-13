@@ -167,7 +167,7 @@ To change the password, run `python scripts/set_app_password.py` (asks for it tw
 
 ## App icon
 
-`python scripts/make_app_icon.py` redraws the CPC mark on a dark tile and writes every icon Tauri bundles (`desktop/src-tauri/icons/`, including the multi-size Windows `icon.ico`) plus the web favicon. Windows caches icons: after installing a new build, the old icon can persist on pinned shortcuts until they are re-pinned or the icon cache refreshes.
+`python scripts/make_app_icon.py` writes every icon Tauri bundles (`desktop/src-tauri/icons/`, including the multi-size Windows `icon.ico`) plus the web favicon. From 96 px up it uses CPC's own artwork, cut from the official white logo `desktop/public/cpc-logo.png` (595x421, from the cpcholding.com header; also used on the home, password and sidebar screens and, as `CPC logo.png`, by Streamlit) and placed on a dark tile. At 64 px and below those thin lines turn grey, so the taskbar and title-bar sizes use a simplified redraw with thicker arcs. A vector logo from CPC (exported as a 1024 px+ PNG over `cpc-logo.png`) would sharpen the large sizes further. Windows caches icons: after installing a new build, the old icon can persist on pinned shortcuts until they are re-pinned or the icon cache refreshes.
 
 ## Desktop App
 

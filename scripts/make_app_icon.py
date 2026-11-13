@@ -7,13 +7,18 @@ Run from the repo root:
 Writes every file Tauri bundles (``desktop/src-tauri/icons``: 32/64/128/256/512 PNGs,
 ``icon.ico`` for Windows, ``icon.icns`` for macOS) plus ``desktop/public/favicon.png``.
 
-The CPC concentric-arc "C" is drawn as vector geometry at 4x and downsampled, so each
-size is anti-aliased. Small sizes (16-64 px) get fewer, thicker arcs so the mark stays
-readable in the taskbar and the title bar; Windows picks the matching size from the ICO.
+From 96 px up the icon uses CPC's own artwork: the mark is cut out of the official white
+logo (``desktop/public/cpc-logo.png``, 595x421, from the header of cpcholding.com) and
+placed on a dark tile. Below 96 px those thin lines blur into grey, so the small sizes
+(taskbar, title bar, small file icons) use a simplified redraw of the same mark with fewer,
+thicker arcs, drawn as vector geometry at 4x and downsampled. Windows picks the matching
+size from the ICO. If CPC supplies a vector logo, drop it in as a PNG of 1024 px or more
+and rerun this script.
 """
 
 from __future__ import annotations
 
+import functools
 import math
 from pathlib import Path
 
@@ -22,6 +27,11 @@ from PIL import Image, ImageChops, ImageDraw
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ICONS_DIR = REPO_ROOT / "desktop" / "src-tauri" / "icons"
 FAVICON_PATH = REPO_ROOT / "desktop" / "public" / "favicon.png"
+OFFICIAL_LOGO = REPO_ROOT / "desktop" / "public" / "cpc-logo.png"
+# Sizes from here up use CPC's own artwork; smaller ones use the simplified redraw.
+OFFICIAL_MIN_SIZE = 96
+MARK_HEIGHT = 0.62  # share of the tile the mark is tall
+MARK_SHIFT_X = 0.02  # optical centring: a C carries its weight on the left
 
 SUPERSAMPLE = 4
 # Matches the app chrome (sidebar #0f1114, home cover #070a0d); the CPC mark is white.
@@ -101,6 +111,35 @@ def _mark_mask(size: int, *, lines: int, line_width: float, cx: float, cy: float
     return ImageChops.multiply(mask, clip)
 
 
+@functools.lru_cache(maxsize=1)
+def _official_mark() -> Image.Image | None:
+    """The concentric-arc mark cut out of the official logo (the part left of the "CPC"
+    lettering), trimmed to its ink. None if the logo file is missing or empty."""
+    if not OFFICIAL_LOGO.exists():
+        return None
+    logo = Image.open(OFFICIAL_LOGO).convert("RGBA")
+    alpha = logo.getchannel("A")
+    width, height = logo.size
+
+    def column_has_ink(x: int) -> bool:
+        return alpha.crop((x, 0, x + 1, height)).getbbox() is not None
+
+    start = next((x for x in range(width) if column_has_ink(x)), None)
+    if start is None:
+        return None
+    end, gap = start, 0
+    for x in range(start, width):
+        if column_has_ink(x):
+            end, gap = x, 0
+        else:
+            gap += 1
+            if gap > 12:  # the gap between the mark and the lettering
+                break
+    mark = logo.crop((start, 0, end + 1, height))
+    ink = mark.getchannel("A").getbbox()
+    return mark.crop(ink) if ink else None
+
+
 def _variant(size: int) -> dict[str, float]:
     if size <= 20:
         return {"lines": 2, "line_width": 0.20}
@@ -129,9 +168,21 @@ def render_icon(size: int) -> Image.Image:
     edge = ImageChops.multiply(edge, _vertical_gradient(s, (255, 255, 255), (0, 0, 0)).convert("L"))
     canvas.alpha_composite(_solid(s, (255, 255, 255), edge))
 
-    mark = _mark_mask(s, cx=0.565 * s, cy=0.50 * s, radius=0.31 * s, **_variant(size))
-    canvas.alpha_composite(_solid(s, MARK, mark))
-    return canvas.resize((size, size), Image.LANCZOS)
+    official = _official_mark() if size >= OFFICIAL_MIN_SIZE else None
+    if official is None:
+        mark = _mark_mask(s, cx=0.565 * s, cy=0.50 * s, radius=0.31 * s, **_variant(size))
+        canvas.alpha_composite(_solid(s, MARK, mark))
+        return canvas.resize((size, size), Image.LANCZOS)
+
+    # Official artwork: resample straight from the source to the final size (one pass).
+    tile = canvas.resize((size, size), Image.LANCZOS)
+    mark_height = max(1, round(size * MARK_HEIGHT))
+    mark_width = max(1, round(official.width * mark_height / official.height))
+    mark_image = official.resize((mark_width, mark_height), Image.LANCZOS)
+    left = round((size - mark_width) / 2 + size * MARK_SHIFT_X)
+    top = round((size - mark_height) / 2)
+    tile.alpha_composite(mark_image, (left, top))
+    return tile
 
 
 def main() -> None:
