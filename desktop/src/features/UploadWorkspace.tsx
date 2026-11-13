@@ -1,6 +1,7 @@
 import type { DragEvent } from "react";
 
 import { CostColumnsCheck } from "../components/CostColumnsCheck";
+import { SupplierSummary } from "../components/SupplierSummary";
 import { ExtraCostSummary, extraCostSubtitle } from "../components/ExtraCostSummary";
 import { MetricCard } from "../components/MetricCard";
 import { SectionHeader } from "../components/SectionHeader";
@@ -356,6 +357,18 @@ export function UploadWorkspace({
           </div>
           <CostColumnsCheck checks={uploadInfo.cost_columns} />
         </div>
+
+        {uploadInfo.suppliers && uploadInfo.suppliers.suppliers.length > 0 ? (
+          <div className="data-health-extra">
+            <div className="data-health-extra-head">
+              <span className="data-health-extra-title">Suppliers</span>
+              <span className="data-health-extra-sub">
+                {uploadInfo.suppliers.suppliers.length} supplier{uploadInfo.suppliers.suppliers.length === 1 ? "" : "s"}
+              </span>
+            </div>
+            <SupplierSummary data={uploadInfo.suppliers} />
+          </div>
+        ) : null}
 
         <div className="data-health-extra">
           <div className="data-health-extra-head">

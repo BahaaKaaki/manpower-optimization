@@ -9,12 +9,9 @@ from manpower_app.costs import (
     calculate_inhouse_cost_split,
     calculate_inhouse_fully_loaded_employee_cost,
     calculate_outsource_base_employee_cost,
-    calculate_outsource_employee_cost,
     cap_outsourced_at_inhouse,
     detect_extra_cost_columns,
     extra_cost_amount,
-    outsource_insurance,
-    outsource_service_margin,
     summarize_extra_cost_columns,
 )
 from manpower_app.costs import bump_inhouse_non_saudi_above_outsourced
@@ -39,6 +36,7 @@ from manpower_app.optimization import (
     solve_optimization,
 )
 from manpower_app.payroll_schema import check_cost_columns
+from manpower_app.suppliers import apply_supplier_terms, read_supplier_book, summarize_suppliers
 from manpower_app.pipeline import read_manpower_workbook
 from manpower_app.ratios import (
     build_current_ratio_display,
@@ -103,6 +101,8 @@ class ProcessedWorkbook:
     # Standard cost columns the payroll lacks (they count as 0), per sheet:
     # {"inhouse": {"expected": n, "missing": [...]}, "subcontractor": {..., "insurance": ...}}
     cost_columns: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Suppliers / Insurers sheets: per-supplier workers and terms, mismatches, warnings.
+    suppliers: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -720,33 +720,23 @@ def process_workbook(
         ),
         axis=1,
     )
-    subcontractor_df["Cost_Per_Employee"] = subcontractor_df.apply(
-        lambda row: calculate_outsource_employee_cost(
-            row,
-            service_fee_column=service_fee_column,
-            negotiated_service_margin=False,
-            extra_cost_columns=subcontractor_extra_cost_columns,
-        ),
-        axis=1,
-    )
-    subcontractor_df["Negotiated_Cost_Per_Employee"] = subcontractor_df.apply(
-        lambda row: calculate_outsource_employee_cost(
-            row,
-            service_fee_column=service_fee_column,
-            negotiated_service_margin=True,
-            extra_cost_columns=subcontractor_extra_cost_columns,
-        ),
-        axis=1,
-    )
-    # Insurance and supplier service charge per worker, for the cost basis / breakeven view.
-    subcontractor_df["Insurance_Per_Employee"] = (
-        subcontractor_df.apply(outsource_insurance, axis=1) if not subcontractor_df.empty else 0.0
-    )
-    subcontractor_df["Service_Charge_Per_Employee"] = (
-        subcontractor_df.apply(lambda row: outsource_service_margin(row, service_fee_column), axis=1)
+    # Insurance and supplier service charge per worker: from the optional Suppliers /
+    # Insurers sheets when filled, else from the worker's row (same as before the sheets).
+    supplier_book = read_supplier_book(excel_source)
+    subcontractor_df = apply_supplier_terms(subcontractor_df, supplier_book, service_fee_column)
+    subcontractor_df["Cost_Per_Employee"] = (
+        subcontractor_df["Outsource_Base_Cost_Excluding_Insurance_Service"]
+        + subcontractor_df["Insurance_Per_Employee"]
+        + subcontractor_df["Service_Charge_Per_Employee"]
+    ) if not subcontractor_df.empty else 0.0
+    subcontractor_df["Negotiated_Cost_Per_Employee"] = subcontractor_df["Cost_Per_Employee"]
+    supplier_risk = (
+        subcontractor_df.dropna(subset=["Supplier_Risk"]).groupby("Job_Family")["Supplier_Risk"]
         if not subcontractor_df.empty
-        else 0.0
+        else None
     )
+    supplier_risk_sum = supplier_risk.sum().to_dict() if supplier_risk is not None else {}
+    supplier_risk_workers = supplier_risk.size().to_dict() if supplier_risk is not None else {}
     subcontractor_summary = subcontractor_df.groupby("Job_Family").agg({
         "No": "count",
         "Is_Saudi": "sum",
@@ -884,6 +874,10 @@ def process_workbook(
                 "Avg Outsourced Service Charge": (
                     safe_numeric(outsource_row["Service_Charge_Per_Employee"]) if outsource_row is not None else pd.NA
                 ),
+                # Suppliers sheet risk, summed over this family's outsourced workers whose
+                # supplier has one (prepare_model_data weights it with the overall risk).
+                "Supplier Risk Sum": float(supplier_risk_sum.get(job_family, 0.0)),
+                "Supplier Risk Workers": int(supplier_risk_workers.get(job_family, 0)),
             })
 
     optimization_df = pd.DataFrame(optimization_data)
@@ -950,6 +944,7 @@ def process_workbook(
             "inhouse": check_cost_columns(inhouse_df, "inhouse"),
             "subcontractor": check_cost_columns(subcontractor_df, "subcontractor"),
         },
+        suppliers=summarize_suppliers(subcontractor_df, supplier_book),
     )
 
 
@@ -1046,9 +1041,22 @@ def prepare_model_data(
         normalize_lookup_text(family): max(0.0, min(1.0, safe_numeric(rate)))
         for family, rate in (settings.family_risk_factors or {}).items()
     }
-    data["Risk Factor"] = data["Job Family"].map(
-        lambda family: risk_by_family.get(normalize_lookup_text(family), safe_numeric(settings.risk_factor))
-    ) if not data.empty else safe_numeric(settings.risk_factor)
+    overall_risk = safe_numeric(settings.risk_factor)
+
+    def family_risk(row) -> float:
+        configured = risk_by_family.get(normalize_lookup_text(row["Job Family"]))
+        if configured is not None:
+            return configured
+        # Suppliers sheet risks, weighted by this family's outsourced workers; workers whose
+        # supplier has no risk use the overall risk factor.
+        workers_with_risk = int(safe_numeric(row.get("Supplier Risk Workers", 0)))
+        outsourced = int(safe_numeric(row.get("Current Outsourced Count", 0)))
+        if workers_with_risk > 0 and outsourced > 0:
+            known = safe_numeric(row.get("Supplier Risk Sum", 0.0))
+            return max(0.0, min(1.0, (known + overall_risk * max(0, outsourced - workers_with_risk)) / outsourced))
+        return overall_risk
+
+    data["Risk Factor"] = data.apply(family_risk, axis=1) if not data.empty else overall_risk
     protection_by_family = {
         normalize_lookup_text(family): str(code)
         for family, code in (settings.family_protection or {}).items()
@@ -1344,6 +1352,50 @@ def prepare_model_data(
     return data, metadata
 
 
+def supplier_headroom_frame(processed: ProcessedWorkbook, data: pd.DataFrame) -> pd.DataFrame:
+    """Per family and supplier: workers, today's service charge, the max charge before
+    outsourcing stops saving money (in-house non-Saudi cost - that supplier's base cost -
+    insurance) and the headroom. Empty when the payroll names no suppliers."""
+    sub = processed.subcontractor_cleaned
+    columns = ["Job Family", "Supplier", "Workers", "Service Charge Today", "Max Service Charge", "Headroom"]
+    if sub.empty or "Supplier" not in sub.columns or not sub["Supplier"].astype(str).str.strip().any():
+        return pd.DataFrame(columns=columns)
+    grouped = (
+        sub.assign(Supplier=sub["Supplier"].fillna("").astype(str).replace("", "(no supplier)"))
+        .groupby(["Job_Family", "Supplier"])
+        .agg(
+            Workers=("Supplier", "size"),
+            Base=("Outsource_Base_Cost_Excluding_Insurance_Service", "mean"),
+            Insurance=("Insurance_Per_Employee", "mean"),
+            Charge=("Service_Charge_Per_Employee", "mean"),
+        )
+        .reset_index()
+    )
+    family_costs = data.set_index("Job Family") if "Job Family" in data.columns else pd.DataFrame()
+    rows = []
+    for _, group in grouped.iterrows():
+        family = group["Job_Family"]
+        maximum = pd.NA
+        if family in family_costs.index:
+            info = family_costs.loc[family]
+            if (
+                info.get("Outsourceability Type") in _OUTSOURCEABLE_TYPES
+                and info.get("In-house Cost Source") == "Payroll"
+                and pd.notna(info.get("In-house Non-Saudi Cost"))
+            ):
+                maximum = round(safe_numeric(info["In-house Non-Saudi Cost"]) - group["Base"] - group["Insurance"])
+        charge = round(float(group["Charge"]))
+        rows.append({
+            "Job Family": family,
+            "Supplier": group["Supplier"],
+            "Workers": int(group["Workers"]),
+            "Service Charge Today": charge,
+            "Max Service Charge": maximum,
+            "Headroom": (maximum - charge) if pd.notna(maximum) else pd.NA,
+        })
+    return pd.DataFrame(rows, columns=columns)
+
+
 def cost_basis_frame(data: pd.DataFrame) -> pd.DataFrame:
     """The client-facing Cost Basis sheet: one row per family, SAR per person per month."""
     frame = data[[column for column in COST_BASIS_COLUMNS if column in data.columns]].copy()
@@ -1381,10 +1433,12 @@ def run_optimization(processed: ProcessedWorkbook, settings: OptimizationSetting
     # Client-facing export: just the Optimization Results + Summary sheets.
     # The Model Processing and Optimization Audit sheets are debug artifacts
     # the consultant doesn't need to hand off — kept out of the exported XLSX.
+    supplier_headroom = supplier_headroom_frame(processed, data)
     export_bytes = build_results_workbook(
         optimized_results["results_df"],
         summary_data,
         cost_basis_df=cost_basis_frame(data),
+        supplier_headroom_df=supplier_headroom,
     )
     return {
         "data": data,
@@ -1393,6 +1447,7 @@ def run_optimization(processed: ProcessedWorkbook, settings: OptimizationSetting
         "results": optimized_results,
         "summary_data": summary_data,
         "export_bytes": export_bytes,
+        "supplier_headroom": supplier_headroom,
     }
 
 

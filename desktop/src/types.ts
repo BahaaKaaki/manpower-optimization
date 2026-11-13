@@ -106,6 +106,28 @@ export type CostColumnChecks = {
 
 export type InfeasibilityReason = { family: string | null; message: string };
 
+// Suppliers / Insurers sheets in the payroll workbook.
+export type SupplierRow = {
+  supplier: string;
+  workers: number;
+  service_charge: number;
+  insurance: number;
+  risk: number | null;
+  contract_end: string | null;
+  in_sheet: boolean;
+};
+
+export type SupplierSummaryData = {
+  has_suppliers_sheet: boolean;
+  has_insurers_sheet: boolean;
+  suppliers: SupplierRow[];
+  unlisted_suppliers: string[];
+  unused_suppliers: string[];
+  unlisted_insurers: string[];
+  unused_insurers: string[];
+  warnings: string[];
+};
+
 export type UploadResponse = {
   filename: string;
   job_family_count: number;
@@ -124,6 +146,7 @@ export type UploadResponse = {
   families?: FamilySummary[];
   extra_cost_columns?: ExtraCostColumns;
   cost_columns?: CostColumnChecks;
+  suppliers?: SupplierSummaryData;
 };
 
 export type OptimizationSummary = {
@@ -165,6 +188,8 @@ export type OptimizationResponse = {
   results: Record<string, number | string>[];
   model_processing: Record<string, number | string | null>[];
   audit?: Record<string, number | string | boolean | null>[];
+  // Per family and supplier: workers, today's charge, max charge, headroom.
+  supplier_headroom?: Record<string, number | string | null>[];
 };
 
 export type TargetSplitResponse = {

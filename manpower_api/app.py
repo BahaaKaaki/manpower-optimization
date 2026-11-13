@@ -499,6 +499,8 @@ def _build_upload_response(processed: ProcessedWorkbook, filename: str | None) -
         "extra_cost_columns": processed.extra_cost_columns,
         # Standard cost columns this payroll lacks (they count as 0) + the insurance source.
         "cost_columns": processed.cost_columns,
+        # Suppliers / Insurers sheets: per-supplier workers and terms, mismatches, warnings.
+        "suppliers": processed.suppliers,
         # R6: current per-(family, activity) headcounts so the target-mode UI can
         # pre-fill the activity inputs from the uploaded payroll.
         "family_activity_breakdown": collect_family_activity_breakdown(
@@ -657,6 +659,7 @@ def run(settings: OptimizationSettingsRequest) -> dict[str, Any]:
         "results": dataframe_records(results["results_df"]),
         "model_processing": dataframe_records(store.model_data),
         "audit": dataframe_records(store.optimization_payload["audit"]),
+        "supplier_headroom": dataframe_records(store.optimization_payload["supplier_headroom"]),
     }
 
 
@@ -671,6 +674,7 @@ def optimization_results() -> Any:
         "results": dataframe_records(results["results_df"]),
         "model_processing": dataframe_records(store.optimization_payload["data"]),
         "audit": dataframe_records(store.optimization_payload["audit"]),
+        "supplier_headroom": dataframe_records(store.optimization_payload["supplier_headroom"]),
     }
 
 

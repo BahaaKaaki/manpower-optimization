@@ -4,6 +4,51 @@ import { formatCurrency } from "../utils/format";
 
 type Row = Record<string, number | string | null>;
 
+/** Max service charge and headroom per family and supplier. */
+export function SupplierHeadroomTable({ rows }: { rows?: Row[] }) {
+  if (!rows || rows.length === 0) return null;
+  return (
+    <div className="cost-basis">
+      <p className="cost-basis-intro">
+        <strong>By supplier.</strong> The same breakeven per supplier, using each supplier's own base
+        cost and insurance. Negative headroom: that supplier already costs more than in-house staff for
+        the family.
+      </p>
+      <div className="cost-basis-scroll">
+        <table className="target-headcount-table cost-basis-table">
+          <thead>
+            <tr>
+              <th>Job family</th>
+              <th>Supplier</th>
+              <th>Workers</th>
+              <th>Charge today</th>
+              <th>Max charge</th>
+              <th>Headroom</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => {
+              const headroom = numberOrNull(row["Headroom"]);
+              return (
+                <tr key={`${row["Job Family"]}|${row["Supplier"]}`}>
+                  <td>{String(row["Job Family"])}</td>
+                  <td className="cost-basis-source">{String(row["Supplier"])}</td>
+                  <td>{String(row["Workers"])}</td>
+                  <td>{money(row["Service Charge Today"])}</td>
+                  <td>{money(row["Max Service Charge"])}</td>
+                  <td className={headroom === null ? undefined : headroom < 0 ? "cost-basis-negative" : "cost-basis-positive"}>
+                    {headroom === null ? "—" : money(headroom)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function money(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   const number = Number(value);
