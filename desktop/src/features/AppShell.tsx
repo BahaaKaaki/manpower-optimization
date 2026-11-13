@@ -231,6 +231,7 @@ export function AppShell({
               <span className="engine-status-value">{status}</span>
             </div>
           </div>
+          <span className="sidebar-version" title="App version">Version {__APP_VERSION__}</span>
           {!canRun && canResumeResults && (
             <button className="sidebar-action upload" onClick={onResumeResults}>
               <span>Resume last results</span>

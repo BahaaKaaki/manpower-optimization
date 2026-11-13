@@ -388,6 +388,22 @@ export function ScenarioControls({
   ).sort();
   const familyCurrentLookup = new Map(families.map((f) => [f.family_name, f.current_headcount]));
   const payrollFamilyKeys = new Set(allFamilyNames.map((name) => name.trim().toLowerCase()));
+  const familyByKey = new Map(families.map((family) => [family.family_name.trim().toLowerCase(), family]));
+
+  // "Today 21% (3 of 14 in-house)" for a family field, or a note when it isn't in the payroll.
+  function todaySaudiNote(family: string): { text: string; share: number | null } {
+    const key = family.trim().toLowerCase();
+    if (payrollFamilyKeys.size > 0 && !payrollFamilyKeys.has(key)) {
+      return { text: "Not in this payroll, so it has no effect", share: null };
+    }
+    const summary = familyByKey.get(key);
+    const inhouse = summary?.current_inhouse ?? 0;
+    if (!summary || inhouse <= 0) return { text: "", share: null };
+    const saudi = summary.current_saudi ?? 0;
+    const share = saudi / inhouse;
+    return { text: `Today ${Math.round(share * 100)}% (${saudi} of ${inhouse} in-house)`, share };
+  }
+  const compactSaudization = saudizationFields.length > 6;
   const missingColumns = missingCostColumnCount(costColumns);
   const costColumnsSubtitle = [
     missingColumns > 0 ? `${missingColumns} cost column${missingColumns === 1 ? "" : "s"} missing` : "All cost columns found",
@@ -497,15 +513,51 @@ export function ScenarioControls({
                       configuration Excel, sheet <strong>Saudization by Family</strong> (Show in
                       tool = Yes). Only the overall rate applies.
                     </p>
+                  ) : compactSaudization ? (
+                    <table className="target-headcount-table saudization-table">
+                      <thead>
+                        <tr>
+                          <th>Job family</th>
+                          <th>Today</th>
+                          <th>Minimum</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {saudizationFields.map((field) => {
+                          const note = todaySaudiNote(field.family);
+                          const value = settings.family_saudization_rates[field.family] ?? field.defaultRate;
+                          return (
+                            <tr key={field.family}>
+                              <td>{saudizationFieldLabel(field.family)}</td>
+                              <td className="saudization-table-today" title={note.text}>
+                                {note.share === null ? (note.text ? "not in payroll" : "—") : `${Math.round(note.share * 100)}%`}
+                              </td>
+                              <td>
+                                <span className="saudization-table-input">
+                                  <NumericTextInput
+                                    min={0}
+                                    max={100}
+                                    step={1}
+                                    className="number-input target-headcount-input"
+                                    value={Math.round(value * 100)}
+                                    onChange={(percent) => setFamilySaudizationRate(field.family, percent / 100)}
+                                  />
+                                  %
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   ) : (
                     saudizationFields.map((field) => {
-                      const inPayroll =
-                        payrollFamilyKeys.size === 0 || payrollFamilyKeys.has(field.family.trim().toLowerCase());
+                      const note = todaySaudiNote(field.family);
                       return (
                         <NumberField
                           key={field.family}
                           label={saudizationFieldLabel(field.family)}
-                          hint={inPayroll ? undefined : "Not in this payroll, so it has no effect"}
+                          hint={note.text || undefined}
                           min={0}
                           max={1}
                           value={settings.family_saudization_rates[field.family] ?? field.defaultRate}
