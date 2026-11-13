@@ -30,6 +30,7 @@ export default defineConfig({
       "/optimization": { target: API_TARGET, changeOrigin: true },
       "/exports": { target: API_TARGET, changeOrigin: true },
       "/bu": { target: API_TARGET, changeOrigin: true },
+      "/scenarios": { target: API_TARGET, changeOrigin: true },
     },
   },
 });

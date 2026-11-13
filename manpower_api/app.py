@@ -27,6 +27,7 @@ from manpower_app.family_specs import (
     PartialConfig,
 )
 from manpower_app.payroll_template import build_payroll_template
+from manpower_app.scenario_export import build_comparison_workbook
 from manpower_app.service import (
     OptimizationSettings,
     ProcessedWorkbook,
@@ -671,6 +672,32 @@ def optimization_results() -> Any:
         "model_processing": dataframe_records(store.optimization_payload["data"]),
         "audit": dataframe_records(store.optimization_payload["audit"]),
     }
+
+
+class ScenarioExportItem(BaseModel):
+    name: str = Field(default="", max_length=120)
+    saved_at: str | None = None
+    payroll_file: str | None = None
+    mode: Literal["current", "target"] | None = None
+    summary: dict[str, Any] = Field(default_factory=dict)
+    settings: dict[str, Any] = Field(default_factory=dict)
+    results: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ScenarioExportRequest(BaseModel):
+    scenarios: list[ScenarioExportItem] = Field(min_length=1, max_length=8)
+
+
+@app.post("/scenarios/export")
+def export_scenario_comparison(payload: ScenarioExportRequest) -> Response:
+    """Excel comparison of saved scenarios: a Comparison sheet (results and settings side
+    by side) and a Headcount by Family sheet."""
+    xlsx = build_comparison_workbook([item.model_dump() for item in payload.scenarios])
+    return Response(
+        content=xlsx,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Manpower_Scenario_Comparison.xlsx"'},
+    )
 
 
 @app.get("/exports/results.xlsx")

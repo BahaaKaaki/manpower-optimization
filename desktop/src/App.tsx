@@ -627,6 +627,15 @@ export default function App() {
           detailTab={detailTab}
           onDetailTabChange={setDetailTab}
           debugEnabled={debugEnabled}
+          bu={activeBU}
+          settings={settings}
+          payrollFile={uploadInfo?.filename ?? null}
+          onUseScenarioSettings={(saved) => {
+            // Keep the families defined in the app; take every assumption from the scenario.
+            setSettings((current) => ({ ...saved, custom_families: current.custom_families }));
+            setActiveStage("ready");
+            setStatus("Scenario settings loaded - run to see the result");
+          }}
         />
       ) : (
         <>
