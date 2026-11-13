@@ -217,7 +217,16 @@ class AppStore:
 store = AppStore()
 # Every route needs a session token from POST /auth/login, except the public ones listed in
 # manpower_api.auth.PUBLIC_PATHS (health probe + login). See manpower_api/auth.py.
-app = FastAPI(title="Manpower Optimization API", dependencies=[Depends(auth.require_session)])
+# The interactive API docs are off unless MANPOWER_API_DOCS=1 (they would describe every
+# endpoint to anyone who can reach the web deploy).
+_API_DOCS = os.environ.get("MANPOWER_API_DOCS", "").strip() == "1"
+app = FastAPI(
+    title="Manpower Optimization API",
+    dependencies=[Depends(auth.require_session)],
+    docs_url="/docs" if _API_DOCS else None,
+    redoc_url="/redoc" if _API_DOCS else None,
+    openapi_url="/openapi.json" if _API_DOCS else None,
+)
 # Browser dev (any Vite port): regex so changing `npm run dev -- --port` does not require edits here.
 # Tauri webviews: macOS/Linux use tauri://localhost; Windows/Android use http(s)://tauri.localhost (listed below).
 _LOCAL_HTTP_ORIGIN_RE = r"http://(127\.0\.0\.1|localhost)(:\d+)?"
@@ -280,27 +289,57 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
-@app.post("/auth/login")
-def login(payload: LoginRequest) -> dict[str, Any]:
-    """Check the app password; return a session token for the Authorization header."""
-    wait = auth.seconds_until_retry()
+def _refuse_if_locked_out(client: str) -> None:
+    wait = auth.seconds_until_retry(client)
     if wait:
         raise HTTPException(
             status_code=429,
             detail=f"Too many incorrect attempts. Try again in {wait} seconds.",
             headers={"Retry-After": str(wait)},
         )
+
+
+@app.post("/auth/login")
+def login(payload: LoginRequest, request: Request) -> dict[str, Any]:
+    """Check the app password; return a session token for the Authorization header."""
+    client = auth.client_key(request)
+    _refuse_if_locked_out(client)
     if not auth.verify_password(payload.password):
-        auth.record_failed_attempt()
+        auth.record_failed_attempt(client)
         raise HTTPException(status_code=401, detail="Incorrect password.")
-    auth.clear_failed_attempts()
+    auth.clear_failed_attempts(client)
     return {"token": auth.issue_token(), "expires_in": auth.SESSION_TTL_SECONDS}
 
 
 @app.get("/auth/session")
-def session_status() -> dict[str, str]:
-    """200 while the caller's token is valid (the app-wide dependency answers 401 otherwise)."""
-    return {"status": "ok"}
+def session_status() -> dict[str, Any]:
+    """200 while the caller's token is valid (the app-wide dependency answers 401 otherwise).
+    ``can_change_password`` is false when the server's settings own the password."""
+    return {"status": "ok", "can_change_password": auth.password_source() != "environment"}
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=1, max_length=256)
+
+
+@app.post("/auth/change-password")
+def change_password(payload: ChangePasswordRequest, request: Request) -> dict[str, str]:
+    """Replace the app password. Other sessions are signed out; this one stays."""
+    client = auth.client_key(request)
+    _refuse_if_locked_out(client)
+    try:
+        auth.change_password(payload.current_password, payload.new_password)
+    except auth.PasswordManagedByServer as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except auth.WrongPassword as exc:
+        auth.record_failed_attempt(client)
+        # 400, not 401: the session is fine, only the typed password was wrong.
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    auth.revoke_all_except(auth.token_from_request(request))
+    return {"status": "changed"}
 
 
 @app.post("/auth/logout")
