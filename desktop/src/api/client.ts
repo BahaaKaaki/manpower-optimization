@@ -54,6 +54,118 @@ export async function getApiBase(): Promise<string> {
   return initApiBase();
 }
 
+// ── App password session ─────────────────────────────────────────────────────
+// POST /auth/login returns a token; every other API call sends it as a Bearer header.
+// The token lives in memory and in sessionStorage, so a page reload (web build) keeps the
+// session but closing the app or the tab ends it. The engine forgets all tokens when it
+// restarts, which is every desktop launch.
+
+const SESSION_STORAGE_KEY = "manpower-session";
+let sessionToken: string | null = readStoredToken();
+let unauthorizedHandler: (() => void) | null = null;
+
+function readStoredToken(): string | null {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function storeToken(token: string | null) {
+  sessionToken = token;
+  try {
+    if (typeof window === "undefined") return;
+    if (token) window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
+    else window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+  } catch {
+    // Storage blocked (private mode, policy): the in-memory token still works.
+  }
+}
+
+export function hasSessionToken(): boolean {
+  return Boolean(sessionToken);
+}
+
+/** Called whenever the API rejects the session (expired, engine restarted, signed out). */
+export function onUnauthorized(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
+
+async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const apiBase = await getApiBase();
+  const headers = new Headers(init.headers);
+  if (sessionToken) headers.set("Authorization", `Bearer ${sessionToken}`);
+  const response = await fetch(`${apiBase}${path}`, { ...init, headers });
+  if (response.status === 401 && !path.startsWith("/auth/login")) {
+    storeToken(null);
+    unauthorizedHandler?.();
+  }
+  return response;
+}
+
+export type LoginResult = { ok: true } | { ok: false; message: string };
+
+export async function login(password: string): Promise<LoginResult> {
+  const apiBase = await getApiBase();
+  const response = await fetch(`${apiBase}/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+  if (response.ok) {
+    const payload = (await response.json()) as { token: string };
+    storeToken(payload.token);
+    return { ok: true };
+  }
+  let message = "Could not sign in. Try again.";
+  try {
+    const payload = await response.json();
+    if (typeof payload.detail === "string") message = payload.detail;
+  } catch {
+    // keep the generic message
+  }
+  return { ok: false, message };
+}
+
+/** True when the stored token is still accepted (e.g. after a page reload). */
+export async function checkSession(): Promise<boolean> {
+  if (!sessionToken) return false;
+  const response = await apiFetch("/auth/session");
+  return response.ok;
+}
+
+export async function logout(): Promise<void> {
+  try {
+    if (sessionToken) await apiFetch("/auth/logout", { method: "POST" });
+  } finally {
+    storeToken(null);
+  }
+}
+
+async function downloadBlob(path: string, filename: string, failure: string, init: RequestInit = {}) {
+  const response = await apiFetch(path, init);
+  if (!response.ok) {
+    let detail = `${failure} (${response.status})`;
+    try {
+      const payload = await response.json();
+      if (typeof payload.detail === "string") detail = payload.detail;
+    } catch {
+      // non-JSON error body
+    }
+    throw new Error(detail);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 async function parseResponse<T>(response: Response, fallbackMessage: string): Promise<T> {
   if (!response.ok) {
     let detail = fallbackMessage;
@@ -75,8 +187,7 @@ export async function checkHealth() {
 }
 
 export async function fetchAssumptions() {
-  const apiBase = await getApiBase();
-  const response = await fetch(`${apiBase}/assumptions`);
+  const response = await apiFetch("/assumptions");
   return parseResponse<AssumptionsCatalog>(response, "Failed to load assumptions catalog.");
 }
 
@@ -90,8 +201,7 @@ export type AssumptionDefaults = {
 };
 
 export async function fetchAssumptionDefaults() {
-  const apiBase = await getApiBase();
-  const response = await fetch(`${apiBase}/assumptions/defaults`);
+  const response = await apiFetch("/assumptions/defaults");
   return parseResponse<AssumptionDefaults>(response, "Failed to load configuration defaults.");
 }
 
@@ -104,24 +214,26 @@ export async function exportBUConfiguration(payload: {
   bu_name?: string;
   configuration: unknown;
 }): Promise<void> {
-  const apiBase = await getApiBase();
-  const response = await fetch(`${apiBase}/bu/configuration/export`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) {
-    throw new Error(`Export failed: ${response.status}`);
-  }
-  const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${payload.bu_code || "manpower-bu"}_configuration.xlsx`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  await downloadBlob(
+    "/bu/configuration/export",
+    `${payload.bu_code || "manpower-bu"}_configuration.xlsx`,
+    "Export failed",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+/** Blank payroll workbook with every column the tool reads + 4 "Extra Cost" placeholders. */
+export async function downloadPayrollTemplate(): Promise<void> {
+  await downloadBlob("/workbooks/template", "Manpower_Payroll_Template.xlsx", "Template download failed");
+}
+
+/** The client-facing results workbook (Optimization Results + Summary). */
+export async function downloadResults(): Promise<void> {
+  await downloadBlob("/exports/results.xlsx", "Manpower_Optimization_Results.xlsx", "Export failed");
 }
 
 export type BUConfigurationImportResponse = {
@@ -131,15 +243,15 @@ export type BUConfigurationImportResponse = {
     driver_overrides: Record<string, { activity: string; profession: string }[]>;
     saudi_cost_premium: number | null;
     outsource_cost_discount: number | null;
+    saudization_families?: { family: string; rate: number }[] | null;
   };
   errors: string[];
 };
 
 export async function importBUConfiguration(file: File): Promise<BUConfigurationImportResponse> {
-  const apiBase = await getApiBase();
   const form = new FormData();
   form.append("file", file);
-  const response = await fetch(`${apiBase}/bu/configuration/import`, {
+  const response = await apiFetch("/bu/configuration/import", {
     method: "POST",
     body: form,
   });
@@ -159,8 +271,7 @@ export async function uploadWorkbook(
   if (buConfiguration && typeof buConfiguration === "object") {
     formData.append("bu_configuration", JSON.stringify(buConfiguration));
   }
-  const apiBase = await getApiBase();
-  const response = await fetch(`${apiBase}/workbooks/upload`, {
+  const response = await apiFetch("/workbooks/upload", {
     method: "POST",
     body: formData,
   });
@@ -171,8 +282,7 @@ export async function reprocessWithMappings(
   customFamilies: CustomFamilySpec[],
   payrollPairOverrides: Record<string, string> = {},
 ) {
-  const apiBase = await getApiBase();
-  const response = await fetch(`${apiBase}/workbooks/reprocess`, {
+  const response = await apiFetch("/workbooks/reprocess", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -184,8 +294,7 @@ export async function reprocessWithMappings(
 }
 
 export async function calculateTargetSplit(settings: Settings) {
-  const apiBase = await getApiBase();
-  const response = await fetch(`${apiBase}/optimization/target-split`, {
+  const response = await apiFetch("/optimization/target-split", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(settings),
@@ -194,8 +303,7 @@ export async function calculateTargetSplit(settings: Settings) {
 }
 
 export async function runOptimization(settings: Settings) {
-  const apiBase = await getApiBase();
-  const response = await fetch(`${apiBase}/optimization/run`, {
+  const response = await apiFetch("/optimization/run", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(settings),
@@ -204,14 +312,8 @@ export async function runOptimization(settings: Settings) {
 }
 
 export async function restoreResults() {
-  const apiBase = await getApiBase();
-  const response = await fetch(`${apiBase}/optimization/results`);
+  const response = await apiFetch("/optimization/results");
   if (response.status === 204) return null;
   if (!response.ok) return null;
   return response.json() as Promise<OptimizationResponse>;
-}
-
-export async function resultsExportUrl() {
-  const apiBase = await getApiBase();
-  return `${apiBase}/exports/results.xlsx`;
 }

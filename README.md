@@ -73,7 +73,7 @@ Shortcut from repo root (installs npm dependencies on first run if `node_modules
 bash scripts/dev_desktop.sh
 ```
 
-**Browser-only UI (no Tauri window):** with the API running, `cd desktop && npm run dev` opens the Vite app at `http://127.0.0.1:5174` (or `npm run dev -- --port 5175` for another port; restart the API after adding a new CORS origin if needed). Vite proxies `/health`, `/workbooks`, `/model`, `/optimization`, and `/exports` to the API on **8765**, so the React client can use same-origin relative URLs in development.
+**Browser-only UI (no Tauri window):** with the API running, `cd desktop && npm run dev` opens the Vite app at `http://127.0.0.1:5174` (or `npm run dev -- --port 5175` for another port; restart the API after adding a new CORS origin if needed). Vite proxies `/health`, `/auth`, `/assumptions`, `/workbooks`, `/model`, `/optimization`, `/exports`, and `/bu` to the API on **8765**, so the React client can use same-origin relative URLs in development.
 
 ### Deploying the web UI (Docker / Azure)
 
@@ -93,7 +93,7 @@ Use the same Excel workbook as in the desktop app. To compare **savings %** betw
 ## Matching Streamlit vs Desktop (Tauri)
 
 - **Shared core:** `POST /optimization/run` in `manpower_api` calls `manpower_app.service.run_optimization`, which prepares one model input table, solves the final optimized scenario, and returns compatibility fields for older `payroll_v5` consumers.
-- **Defaults:** API request body defaults (`manpower_api/app.py`, `OptimizationSettingsRequest`) match `OptimizationSettings` in `manpower_app/service.py` and the desktop `defaultSettings` in `desktop/src/App.tsx` (e.g. overall Saudization 0.30, risk factor 0.25, engineer/sales/management rates 0.25 / 0.60 / 0.35). Streamlit widgets use the same numeric defaults on first load (`manpower_app/ui_streamlit.py`).
+- **Defaults:** API request body defaults (`manpower_api/app.py`, `OptimizationSettingsRequest`) match `OptimizationSettings` in `manpower_app/service.py` and the desktop `defaultSettings` in `desktop/src/App.tsx` (e.g. overall Saudization 0.30, risk factor 0.25, engineer/sales/management rates 0.25 / 0.60 / 0.35). The desktop app sends per-family Saudization minimums as `family_saudization_rates`, which replaces those three fixed rates; see [Saudization by job family](#saudization-by-job-family). Streamlit widgets use the same numeric defaults on first load (`manpower_app/ui_streamlit.py`).
 - **If percentages still differ:** Confirm identical workbook upload and the same scenario controls on both sides (Streamlit stores inputs in session state; the desktop sends them as JSON). The maintained desktop/API path now uses the consultant risk-factor formula for partially outsourceable rows.
 
 ## Optimization Formula Notes
@@ -121,6 +121,10 @@ When a workbook's per-row data makes outsourced workers *more expensive* than in
 
 The desktop workflow starts with a **BU Selection** step (Home → BU Selection → Data Upload → Optimization Mode → Additional Inputs → User Assumptions → Output). 9 BUs are hardcoded (MGIC active; UAAC, FAST, SACODECO, Sphinx Glass, Premco Precast, Premco Ready Mix, Bahra Steel, UCC pending). Each active BU has its own **Configuration** panel (outsourceability per family, supervisor:worker ratios, and engine knobs — Saudi cost premium and outsource-cost override). The configuration is stored locally per BU via the existing `manpower-prefs.json` Tauri store (or `localStorage` in the browser build) under keys like `bu:MGIC:configuration`, and the active configuration is merged onto every `/optimization/run` request as the `outsourceability_overrides`, `ratio_overrides` (via `max_ratio_overrides`), and `driver_overrides` fields. The backend re-derives `Outsourceability Type`, `Maximum Ratio`, `Driver Value`, and `Minimum Headcount Needed` per family inside `prepare_model_data` whenever overrides are supplied; empty overrides preserve the historical hardcoded defaults so Streamlit is unaffected.
 
+### Saudization by job family
+
+The BU configuration Excel has a **Saudization by Family** sheet: one row per job family with **Show in tool** (Yes / No) and a **Minimum Saudization** starting value (e.g. 25%). Every family set to Yes gets its own field under *Saudization by Job Family* on the Inputs screen, in sheet order; users can change the values per scenario. 0% (or blank) shows the field with no minimum; No means no field and no family rule. A configuration without the sheet shows the previous three fields (Engineer 25%, Representative 60%, Management 35%). The desktop sends the shown families as `family_saudization_rates`; the solver adds `Saudi >= rate x (Saudi + Non-Saudi)` per family (in-house staff only, as in Nitaqat). Unknown family names, values outside 0-100% and conflicting duplicates are reported on import and block the save.
+
 ## Input Workbook
 
 Upload a workbook named or shaped like `Manpower.xlsx` with these required sheets:
@@ -129,6 +133,10 @@ Upload a workbook named or shaped like `Manpower.xlsx` with these required sheet
 - `Subcontractor`
 
 The app expects workforce columns such as employee number, location or working area, profession, nationality, and payroll cost fields. Column names are stripped for whitespace during loading. Rows that cannot be mapped to a configured job family are shown in the UI and processing stops so the mapping can be corrected.
+
+The Upload screen offers a **payroll template** (`GET /workbooks/template`, built by `manpower_app/payroll_template.py`) listing every column the tool reads.
+
+**Generic / future cost items.** Any column in `Inhouse` or `Subcontractor` whose header starts with `Extra Cost` (also accepted: `Additional Cost`, `Future Cost`, `Generic Cost`; case, spaces and punctuation ignored) is added to that person's monthly cost: the fully loaded in-house cost, or the outsourced base cost (so it still applies under negotiated rates). The template ships four empty placeholders per sheet (`Extra Cost 1`-`Extra Cost 4`); users rename them (e.g. `Extra Cost - Levy 2027`) or add more. Values are monthly SAR per person; blank or unreadable cells count as 0, negative values (e.g. a subsidy) lower the cost. After upload the Inputs screen (*Extra Cost Items*) and the Data Upload card list each column with how many people carry a value and its monthly total, and the exported Summary sheet lists the columns that added cost. Detection lives in `manpower_app/costs.py` (`detect_extra_cost_columns`).
 
 ## Local Companion Files
 
@@ -150,6 +158,16 @@ Place these files next to `Manpower Tool.py` when available:
 - `manpower_app/optimization.py`: final optimization solver and legacy stage compatibility helpers.
 - `manpower_app/results.py`: optimization result shaping and summary metrics.
 - `manpower_app/export.py`: reusable Excel workbook generation helper.
+
+## App password
+
+The app opens on a password screen. The engine checks the password (`POST /auth/login` in `manpower_api/auth.py`) and returns a session token; every other API route except `/health` answers `401` without it, so the web deploy is protected too, not only the desktop window. Only a salted PBKDF2-SHA256 hash is stored in the code (`DEFAULT_PASSWORD_HASH`); five wrong attempts lock login for five minutes; sessions last 12 hours and end when the app (engine) restarts. **Lock** in the top bar signs out.
+
+To change the password, run `python scripts/set_app_password.py` (asks for it twice, prints a hash), then either replace `DEFAULT_PASSWORD_HASH` and rebuild the desktop installer, or set `MANPOWER_PASSWORD_HASH` on the web / Docker / Azure app and restart it. Never commit the password itself.
+
+## App icon
+
+`python scripts/make_app_icon.py` redraws the CPC mark on a dark tile and writes every icon Tauri bundles (`desktop/src-tauri/icons/`, including the multi-size Windows `icon.ico`) plus the web favicon. Windows caches icons: after installing a new build, the old icon can persist on pinned shortcuts until they are re-pinned or the icon cache refreshes.
 
 ## Desktop App
 

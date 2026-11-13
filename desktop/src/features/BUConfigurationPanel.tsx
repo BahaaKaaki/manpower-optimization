@@ -8,6 +8,7 @@ import {
 } from "../api/client";
 import type { BUConfiguration, BusinessUnitCode } from "../types";
 import { persistGet, persistSet } from "../utils/persistence";
+import { saudizationFieldLabel, saudizationFieldsFromConfig } from "../utils/saudization";
 
 type Props = {
   buCode: BusinessUnitCode;
@@ -234,6 +235,10 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
   const driverRows = hasSavedConfig
     ? Object.entries(config.driver_overrides).sort(([a], [b]) => a.localeCompare(b))
     : [];
+  // Saudization by Job Family: the configured list, or the tool's default three when the
+  // configuration has no "Saudization by Family" sheet.
+  const saudizationIsConfigured = Array.isArray(config.saudization_families);
+  const saudizationRows = hasSavedConfig ? saudizationFieldsFromConfig(config) : [];
 
   return (
     <div className="bu-config-panel">
@@ -465,6 +470,11 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
               <span className="bu-config-toc-num">6</span>
               Cost Assumptions
             </a>
+            <a href="#bu-config-saudization" className="bu-config-toc-chip">
+              <span className="bu-config-toc-num">7</span>
+              Saudization by Family
+              <span className="bu-config-toc-count">{saudizationRows.length}</span>
+            </a>
           </nav>
 
           <section className="bu-config-section" id="bu-config-profession">
@@ -670,6 +680,47 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
                       : "Not set"}
                   </td>
                 </tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section className="bu-config-section" id="bu-config-saudization">
+            <h3>
+              <span className="bu-config-section-num">7</span>
+              Saudization by Job Family
+              <span className="bu-config-section-count">
+                {saudizationRows.length} field{saudizationRows.length === 1 ? "" : "s"} on the Inputs screen
+              </span>
+            </h3>
+            <p className="bu-config-hint">
+              {saudizationIsConfigured
+                ? "These families get their own Saudization field on the Inputs screen, with this starting minimum. To change the list, edit the Excel's \"Saudization by Family\" sheet (Show in tool = Yes / No) and upload it again."
+                : "This configuration doesn't choose the families yet, so the Inputs screen shows the tool's default three. Download the Excel to choose your own in the \"Saudization by Family\" sheet."}
+            </p>
+            <table className="bu-config-table">
+              <thead>
+                <tr>
+                  <th>Job family</th>
+                  <th>Starting minimum</th>
+                </tr>
+              </thead>
+              <tbody>
+                {saudizationRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={2} className="bu-config-empty-row">
+                      No families selected. Only the overall Saudization rate applies.
+                    </td>
+                  </tr>
+                ) : (
+                  saudizationRows.map((row) => (
+                    <tr key={row.family}>
+                      <td>{saudizationFieldLabel(row.family)}</td>
+                      <td className="bu-config-active">
+                        {row.defaultRate > 0 ? `${Math.round(row.defaultRate * 1000) / 10}%` : "No minimum (0%)"}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </section>

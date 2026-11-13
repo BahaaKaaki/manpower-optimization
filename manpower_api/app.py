@@ -6,14 +6,14 @@ import os
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
 from starlette.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
+from manpower_api import auth
 from manpower_app.assumptions import build_assumptions_catalog
 from manpower_app.bu_config_io import (
     BUConfigurationPayload,
@@ -26,6 +26,7 @@ from manpower_app.family_specs import (
     CustomFamilySpec,
     PartialConfig,
 )
+from manpower_app.payroll_template import build_payroll_template
 from manpower_app.service import (
     OptimizationSettings,
     ProcessedWorkbook,
@@ -153,6 +154,10 @@ class OptimizationSettingsRequest(BaseModel):
     engineer_saudization_rate: float = Field(default=0.25, ge=0, le=1)
     sales_saudization_rate: float = Field(default=0.60, ge=0, le=1)
     management_saudization_rate: float = Field(default=0.35, ge=0, le=1)
+    # Per-family Saudization minimums {job family: 0-1} from the Inputs screen; the BU
+    # configuration Excel decides which families are listed. When present it replaces the
+    # three fixed rates above. Omitted / null keeps the legacy three-field behaviour.
+    family_saudization_rates: dict[str, float] | None = None
     protect_high_performers: bool = False
     high_performer_threshold: float = Field(default=4.0, ge=1.0, le=5.0)
     saudi_cost_premium: float = Field(default=1.10, ge=1.0, le=3.0)
@@ -173,6 +178,16 @@ class OptimizationSettingsRequest(BaseModel):
     # family totals AND driver re-computation. Empty preserves legacy behavior.
     target_activity_splits: dict[str, dict[str, int]] = Field(default_factory=dict)
     custom_families: list[CustomFamilySpecRequest] = Field(default_factory=list)
+
+    @field_validator("family_saudization_rates")
+    @classmethod
+    def _family_rates_in_range(cls, value: dict[str, float] | None) -> dict[str, float] | None:
+        if value is None:
+            return value
+        for family, rate in value.items():
+            if not 0 <= rate <= 1:
+                raise ValueError(f"Saudization rate for '{family}' must be between 0 and 1.")
+        return value
 
     def to_settings(self) -> OptimizationSettings:
         payload = self.model_dump(exclude={"custom_families"})
@@ -200,7 +215,9 @@ class AppStore:
 
 
 store = AppStore()
-app = FastAPI(title="Manpower Optimization API")
+# Every route needs a session token from POST /auth/login, except the public ones listed in
+# manpower_api.auth.PUBLIC_PATHS (health probe + login). See manpower_api/auth.py.
+app = FastAPI(title="Manpower Optimization API", dependencies=[Depends(auth.require_session)])
 # Browser dev (any Vite port): regex so changing `npm run dev -- --port` does not require edits here.
 # Tauri webviews: macOS/Linux use tauri://localhost; Windows/Android use http(s)://tauri.localhost (listed below).
 _LOCAL_HTTP_ORIGIN_RE = r"http://(127\.0\.0\.1|localhost)(:\d+)?"
@@ -257,6 +274,39 @@ def health() -> dict[str, str]:
     if build_id:
         payload["build_id"] = build_id
     return payload
+
+
+class LoginRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=256)
+
+
+@app.post("/auth/login")
+def login(payload: LoginRequest) -> dict[str, Any]:
+    """Check the app password; return a session token for the Authorization header."""
+    wait = auth.seconds_until_retry()
+    if wait:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many incorrect attempts. Try again in {wait} seconds.",
+            headers={"Retry-After": str(wait)},
+        )
+    if not auth.verify_password(payload.password):
+        auth.record_failed_attempt()
+        raise HTTPException(status_code=401, detail="Incorrect password.")
+    auth.clear_failed_attempts()
+    return {"token": auth.issue_token(), "expires_in": auth.SESSION_TTL_SECONDS}
+
+
+@app.get("/auth/session")
+def session_status() -> dict[str, str]:
+    """200 while the caller's token is valid (the app-wide dependency answers 401 otherwise)."""
+    return {"status": "ok"}
+
+
+@app.post("/auth/logout")
+def logout(request: Request) -> dict[str, str]:
+    auth.revoke_token(auth.token_from_request(request))
+    return {"status": "signed out"}
 
 
 @app.get("/assumptions")
@@ -389,6 +439,9 @@ def _build_upload_response(processed: ProcessedWorkbook, filename: str | None) -
         "unmapped_pairs": processed.unmapped_pairs,
         "workbook_pairs": processed.workbook_pairs,
         "has_performance_column": bool(processed.has_performance_column),
+        # Generic / future cost items found in the payroll ("Extra Cost ..." columns), with
+        # per-column totals so the user can confirm what was added to the costs.
+        "extra_cost_columns": processed.extra_cost_columns,
         # R6: current per-(family, activity) headcounts so the target-mode UI can
         # pre-fill the activity inputs from the uploaded payroll.
         "family_activity_breakdown": collect_family_activity_breakdown(
@@ -396,6 +449,17 @@ def _build_upload_response(processed: ProcessedWorkbook, filename: str | None) -
         ),
         "families": families,
     }
+
+
+@app.get("/workbooks/template")
+def payroll_template() -> Response:
+    """Blank payroll workbook: every column the tool reads, plus four empty
+    "Extra Cost" columns per sheet for generic / future cost items."""
+    return Response(
+        content=build_payroll_template(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Manpower_Payroll_Template.xlsx"'},
+    )
 
 
 @app.post("/workbooks/upload")

@@ -1,5 +1,6 @@
 import type { DragEvent } from "react";
 
+import { ExtraCostSummary, extraCostSubtitle } from "../components/ExtraCostSummary";
 import { MetricCard } from "../components/MetricCard";
 import { SectionHeader } from "../components/SectionHeader";
 import type { BusyAction, UnmappedPair, UploadResponse } from "../types";
@@ -25,9 +26,27 @@ type UploadWorkspaceProps = {
    *  When false the Upload screen renders a hard-block card instead of the drop zone. */
   isBUConfigured: boolean;
   onOpenBUConfiguration: () => void;
+  /** Downloads the blank payroll template (all columns + 4 "Extra Cost" placeholders). */
+  onDownloadTemplate: () => void;
 };
 
-function ValidationFeedback({ error, onRetry }: { error: string; onRetry: () => void }) {
+function TemplateIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M8 2v8m0 0L5 7m3 3 3-3M3 13h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function ValidationFeedback({
+  error,
+  onRetry,
+  onDownloadTemplate,
+}: {
+  error: string;
+  onRetry: () => void;
+  onDownloadTemplate: () => void;
+}) {
   const isMissingSheets = error.toLowerCase().includes("missing required sheet");
   const isMissingColumns = error.toLowerCase().includes("missing required column");
   const isInvalidFile = error.toLowerCase().includes("could not read");
@@ -85,11 +104,16 @@ function ValidationFeedback({ error, onRetry }: { error: string; onRetry: () => 
 
       <div className="validation-footer">
         <span className="validation-footer-hint">
-          <strong>Tip:</strong> Check the workbook template for the expected structure
+          <strong>Tip:</strong> Compare your file with the payroll template.
         </span>
-        <button className="btn btn-primary" onClick={onRetry}>
-          Upload corrected file
-        </button>
+        <div className="validation-footer-actions">
+          <button className="btn btn-secondary" type="button" onClick={onDownloadTemplate}>
+            <TemplateIcon /> Download template
+          </button>
+          <button className="btn btn-primary" onClick={onRetry}>
+            Upload corrected file
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -113,6 +137,7 @@ export function UploadWorkspace({
   activeBUName,
   isBUConfigured,
   onOpenBUConfiguration,
+  onDownloadTemplate,
 }: UploadWorkspaceProps) {
   const totalWorkforce = (uploadInfo?.inhouse_count ?? 0) + (uploadInfo?.subcontractor_count ?? 0);
   const modelRows = uploadInfo?.model_input_count ?? uploadInfo?.model_input?.length ?? 0;
@@ -178,7 +203,11 @@ export function UploadWorkspace({
           <input ref={fileInputRef} className="file-input" type="file" accept=".xlsx" onChange={onFileChange} />
 
           {uploadError ? (
-            <ValidationFeedback error={uploadError} onRetry={() => fileInputRef.current?.click()} />
+            <ValidationFeedback
+              error={uploadError}
+              onRetry={() => fileInputRef.current?.click()}
+              onDownloadTemplate={onDownloadTemplate}
+            />
           ) : (
             <div
               className={`upload-zone ${isDragging ? "dragging" : ""}`}
@@ -217,6 +246,15 @@ export function UploadWorkspace({
             </div>
           )}
 
+          <div className="upload-template-hint">
+            <span>
+              Need the format? The template lists every column the tool reads, plus four{" "}
+              <strong>Extra Cost</strong> columns for new or future cost items.
+            </span>
+            <button className="btn btn-secondary btn-sm" type="button" onClick={onDownloadTemplate}>
+              <TemplateIcon /> Download payroll template
+            </button>
+          </div>
         </div>
       </section>
     );
@@ -311,6 +349,14 @@ export function UploadWorkspace({
           <MetricCard label="Job families" value={formatNumber(uploadInfo.job_family_count, 0)} />
         </div>
 
+        <div className="data-health-extra">
+          <div className="data-health-extra-head">
+            <span className="data-health-extra-title">Extra cost items</span>
+            <span className="data-health-extra-sub">{extraCostSubtitle(uploadInfo.extra_cost_columns)}</span>
+          </div>
+          <ExtraCostSummary columns={uploadInfo.extra_cost_columns} />
+        </div>
+
         <div className="data-health-actions">
           <button
             className="btn btn-secondary btn-sm"
@@ -319,6 +365,9 @@ export function UploadWorkspace({
             onClick={() => fileInputRef.current?.click()}
           >
             {busyAction === "upload" ? <><span className="spinner" /> Processing...</> : "Replace workbook"}
+          </button>
+          <button className="btn btn-secondary btn-sm" type="button" onClick={onDownloadTemplate}>
+            <TemplateIcon /> Payroll template
           </button>
         </div>
       </div>

@@ -91,7 +91,8 @@ export function UserGuide({ open, onClose }: Props) {
               <li>
                 <strong>Upload payroll.</strong> Drop a single Excel workbook containing both your
                 in-house and outsourced employee data. The tool validates structure and surfaces
-                any unmapped roles before letting you proceed.
+                any unmapped roles before letting you proceed. The Upload screen offers a payroll
+                template with every column the tool reads.
               </li>
               <li>
                 <strong>Pick an optimization mode.</strong> "<em>Optimize current manpower</em>"
@@ -101,7 +102,9 @@ export function UserGuide({ open, onClose }: Props) {
               <li>
                 <strong>Set your assumptions.</strong> Saudization rate (overall + per family),
                 risk factor, negotiated rates, workforce protection. Sensible defaults are
-                pre-set, only override what you need.
+                pre-set, only override what you need. The job families listed under
+                Saudization by Job Family come from the BU configuration Excel (sheet
+                Saudization by Family).
               </li>
               <li>
                 <strong>Run, review, export.</strong> Click "Run Optimization." The Output page
@@ -126,6 +129,12 @@ export function UserGuide({ open, onClose }: Props) {
               <dd>A per-family rule: <em>Fully Outsourceable</em>, <em>Partially Outsourceable</em>,
                 or <em>Not Outsourceable</em>. Set in the BU's Job Families sheet.</dd>
 
+              <dt>Extra cost columns</dt>
+              <dd>Any payroll column whose name starts with <strong>Extra Cost</strong> (e.g.
+                "Extra Cost - Levy 2027") is added to that person's monthly cost, in-house or
+                outsourced. Use them for new or future cost items; the template has four ready and
+                you can add more. The Inputs screen lists what was picked up.</dd>
+
               <dt>pp (percentage points)</dt>
               <dd>The absolute difference between two percentages. Saudization going from 30% to
                 35% is "+5 pp", not "+5%".</dd>
@@ -139,7 +148,8 @@ export function UserGuide({ open, onClose }: Props) {
           <section className="user-guide-section user-guide-section--quiet">
             <p className="user-guide-footnote">
               Stuck on a step? Each stage shows inline hints and validation. The bottom Prev / Next
-              bar lets you move freely once a stage is complete.
+              bar lets you move freely once a stage is complete. Use Lock in the top bar to step
+              away; the password is needed to continue.
             </p>
           </section>
         </div>

@@ -11,6 +11,9 @@ from manpower_app.costs import (
     calculate_outsource_base_employee_cost,
     calculate_outsource_employee_cost,
     cap_outsourced_at_inhouse,
+    detect_extra_cost_columns,
+    extra_cost_amount,
+    summarize_extra_cost_columns,
 )
 from manpower_app.costs import bump_inhouse_non_saudi_above_outsourced
 from manpower_app.export import build_results_workbook
@@ -86,6 +89,11 @@ class ProcessedWorkbook:
     # row defaults to 3.0) but the UI disables the high-performer protection
     # toggle and shows a "scores missing" caption.
     has_performance_column: bool = False
+    # Generic / future cost items found in the payroll ("Extra Cost ..." columns), per sheet:
+    # {"inhouse": [{column, employees_with_value, monthly_total, non_numeric_cells}], "subcontractor": [...]}
+    extra_cost_columns: dict[str, list[dict[str, Any]]] = field(
+        default_factory=lambda: {"inhouse": [], "subcontractor": []}
+    )
 
 
 @dataclass
@@ -106,6 +114,12 @@ class OptimizationSettings:
     engineer_saudization_rate: float = 0.25
     sales_saudization_rate: float = 0.60
     management_saudization_rate: float = 0.35
+    # Per-family Saudization minimums: {job family: required Saudi share of the family's
+    # in-house staff, 0-1}. Which families appear (and their starting rates) comes from the
+    # BU configuration Excel ("Saudization by Family" sheet); the user edits the values on
+    # the Inputs screen. When set, it REPLACES the three fixed rates above; None keeps the
+    # legacy behaviour (Engineer / Representative / Management from the fields above).
+    family_saudization_rates: dict[str, float] | None = None
     # NOTE: there is intentionally no Executive Management rate. Per consultant
     # feedback (R6) the dedicated input was removed; the Executive Management job
     # family now simply follows the global Saudization rate like any other family
@@ -141,6 +155,37 @@ class OptimizationSettings:
     # legacy family-level `target_headcounts` behavior.
     target_activity_splits: dict[str, dict[str, int]] = field(default_factory=dict)
     custom_families: list[CustomFamilySpec] = field(default_factory=list)
+
+
+# The three families that had fixed Saudization inputs before the per-family list existed.
+LEGACY_FAMILY_SAUDIZATION_FIELDS: tuple[tuple[str, str], ...] = (
+    ("Engineer", "engineer_saudization_rate"),
+    ("Representative", "sales_saudization_rate"),
+    ("Management", "management_saudization_rate"),
+)
+
+
+def family_saudization_rates_by_name(settings: OptimizationSettings) -> dict[str, float]:
+    """Per-family Saudization minimums keyed by the family name as the user sees it."""
+    if settings.family_saudization_rates is not None:
+        return {
+            str(family).strip(): max(0.0, min(1.0, safe_numeric(rate)))
+            for family, rate in settings.family_saudization_rates.items()
+            if str(family).strip()
+        }
+    return {
+        family: max(0.0, min(1.0, safe_numeric(getattr(settings, attribute))))
+        for family, attribute in LEGACY_FAMILY_SAUDIZATION_FIELDS
+    }
+
+
+def resolve_family_saudization_rates(settings: OptimizationSettings) -> dict[str, float]:
+    """Per-family Saudization minimums keyed by normalized family name (what the LP and the
+    audit look up). A rate of 0 means no family-specific minimum."""
+    return {
+        normalize_lookup_text(family): rate
+        for family, rate in family_saudization_rates_by_name(settings).items()
+    }
 
 
 def dataframe_records(df: pd.DataFrame) -> list[dict[str, Any]]:
@@ -456,9 +501,23 @@ def process_workbook(
         )
     else:
         inhouse_df["Manpower Performance"] = 3.0
+    # Generic / future cost items: every "Extra Cost ..." column is added to the employee's
+    # monthly cost, both in the ERP-total view and in the fully loaded cost the model uses.
+    inhouse_extra_cost_columns = detect_extra_cost_columns(inhouse_df.columns)
+    inhouse_df["Extra_Cost_Per_Employee"] = (
+        inhouse_df.apply(lambda row: extra_cost_amount(row, inhouse_extra_cost_columns), axis=1)
+        if inhouse_extra_cost_columns and not inhouse_df.empty
+        else 0.0
+    )
     inhouse_df["Cost_Per_Employee"] = inhouse_df["Total Paid"] + inhouse_df["Total Unpaid"]
+    if inhouse_extra_cost_columns:
+        inhouse_df["Cost_Per_Employee"] = (
+            inhouse_df["Cost_Per_Employee"] + inhouse_df["Extra_Cost_Per_Employee"]
+        )
     inhouse_df["Fully_Loaded_Inhouse_Cost_Per_Employee"] = inhouse_df.apply(
-        calculate_inhouse_fully_loaded_employee_cost,
+        lambda row: calculate_inhouse_fully_loaded_employee_cost(
+            row, extra_cost_columns=inhouse_extra_cost_columns
+        ),
         axis=1,
     )
     inhouse_df["Saudi_Cost_Per_Employee"] = inhouse_df["Cost_Per_Employee"] * inhouse_df["Is_Saudi"]
@@ -556,8 +615,11 @@ def process_workbook(
     subcontractor_df["Negotiated_Service_Fee_Savings"] = (
         subcontractor_df["Service_Fee_Original"] - subcontractor_df["Service_Fee_Negotiated"]
     )
+    subcontractor_extra_cost_columns = detect_extra_cost_columns(subcontractor_df.columns)
     subcontractor_df["Outsource_Base_Cost_Excluding_Insurance_Service"] = subcontractor_df.apply(
-        calculate_outsource_base_employee_cost,
+        lambda row: calculate_outsource_base_employee_cost(
+            row, extra_cost_columns=subcontractor_extra_cost_columns
+        ),
         axis=1,
     )
     subcontractor_df["Cost_Per_Employee"] = subcontractor_df.apply(
@@ -565,6 +627,7 @@ def process_workbook(
             row,
             service_fee_column=service_fee_column,
             negotiated_service_margin=False,
+            extra_cost_columns=subcontractor_extra_cost_columns,
         ),
         axis=1,
     )
@@ -573,6 +636,7 @@ def process_workbook(
             row,
             service_fee_column=service_fee_column,
             negotiated_service_margin=True,
+            extra_cost_columns=subcontractor_extra_cost_columns,
         ),
         axis=1,
     )
@@ -749,6 +813,10 @@ def process_workbook(
         unmapped_pairs=unmapped_pairs,
         workbook_pairs=workbook_pairs,
         has_performance_column=has_performance_column,
+        extra_cost_columns={
+            "inhouse": summarize_extra_cost_columns(inhouse_df, inhouse_extra_cost_columns),
+            "subcontractor": summarize_extra_cost_columns(subcontractor_df, subcontractor_extra_cost_columns),
+        },
     )
 
 
@@ -1030,11 +1098,7 @@ def prepare_model_data(
         )
     data[LEGACY_OUTSOURCED_COST_BASIS_COLUMN] = data[OUTSOURCED_UNIT_COST_BASIS_COLUMN]
 
-    profession_saudization_rates = {
-        normalize_lookup_text("Engineer"): settings.engineer_saudization_rate,
-        normalize_lookup_text("Representative"): settings.sales_saudization_rate,
-        normalize_lookup_text("Management"): settings.management_saudization_rate,
-    }
+    profession_saudization_rates = resolve_family_saudization_rates(settings)
 
     # Phase 3: high-performer protection. Count, per family, how many in-house
     # employees have Manpower Performance >= threshold, split by Saudi / Non-Saudi.
@@ -1089,6 +1153,12 @@ def prepare_model_data(
         "final_scenario_label": FINAL_SCENARIO_LABEL,
         "tenure_constraint_active": tenure_constraint_active,
         "risk_formula": "O * (1 - R) + I >= M",
+        # Which "Extra Cost ..." payroll columns added to the unit costs (names only; empty
+        # placeholder columns are left out because they added nothing).
+        "extra_cost_columns": {
+            sheet: [entry["column"] for entry in entries if entry.get("employees_with_value")]
+            for sheet, entries in (processed.extra_cost_columns or {}).items()
+        },
     }
     if not is_target_mode:
         # Savings only make sense when there is a real "current" payroll baseline. In target
@@ -1186,6 +1256,17 @@ def build_summary_data(
     if settings.enforce_saudization:
         summary_data["Metric"].insert(6, "Saudization Rate Required (%)")
         summary_data["Value"].insert(6, f"{settings.saudization_rate * 100:.2f}")
+    # Per-family Saudization minimums that were active (0% = no family rule, so not listed).
+    for family, rate in family_saudization_rates_by_name(settings).items():
+        if rate > 0:
+            summary_data["Metric"].append(f"Saudization Required - {family} (%)")
+            summary_data["Value"].append(f"{rate * 100:.2f}")
+    # Generic / future cost items picked up from the payroll, for traceability.
+    extra_columns = metadata.get("extra_cost_columns") or {}
+    if any(extra_columns.get(sheet) for sheet in ("inhouse", "subcontractor")):
+        for sheet, label in (("inhouse", "In-house"), ("subcontractor", "Outsourced")):
+            summary_data["Metric"].append(f"Extra Cost Columns Included - {label}")
+            summary_data["Value"].append(", ".join(extra_columns.get(sheet) or []) or "None")
     return summary_data
 
 
@@ -1197,11 +1278,7 @@ def build_optimization_audit(
     rows: list[dict[str, Any]] = []
     risk_factor = safe_numeric(settings.risk_factor)
     global_saudi_rate = safe_numeric(settings.saudization_rate) if settings.enforce_saudization else 0.0
-    profession_rates = {
-        normalize_lookup_text("Engineer"): settings.engineer_saudization_rate,
-        normalize_lookup_text("Representative"): settings.sales_saudization_rate,
-        normalize_lookup_text("Management"): settings.management_saudization_rate,
-    }
+    profession_rates = resolve_family_saudization_rates(settings)
 
     for _, row in data.iterrows():
         outsourced = int(safe_numeric(row.get(OUTSOURCED_COLUMN)))
