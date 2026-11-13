@@ -69,6 +69,7 @@ from manpower_app.utils import (
     clean_lookup_text,
     detect_service_fee_column,
     is_blank,
+    is_saudi_nationality,
     normalize_lookup_text,
     safe_divide,
     safe_numeric,
@@ -485,9 +486,7 @@ def process_workbook(
     # so the UI can prompt the user to resolve them.
     inhouse_df = inhouse_df[~inhouse_unmapped_mask].copy()
 
-    inhouse_df["Is_Saudi"] = (
-        inhouse_df["Nationality"].astype(str).str.strip().str.upper() == "SAUDI"
-    ).astype(int)
+    inhouse_df["Is_Saudi"] = inhouse_df["Nationality"].apply(is_saudi_nationality).astype(int)
     # Phase 3: read the optional "Manpower Performance" score per employee (1-5).
     # Missing or non-numeric values default to 3 (neutral). Carried through to
     # inhouse_cleaned so the LP layer can count per-family high performers at
@@ -602,9 +601,7 @@ def process_workbook(
 
     unmapped_pairs = _collect_unmapped_pairs(inhouse_unmapped, subcontractor_unmapped)
 
-    subcontractor_df["Is_Saudi"] = (
-        subcontractor_df["Nationality"].astype(str).str.strip().str.upper() == "SAUDI"
-    ).astype(int)
+    subcontractor_df["Is_Saudi"] = subcontractor_df["Nationality"].apply(is_saudi_nationality).astype(int)
     service_fee_column = detect_service_fee_column(subcontractor_df.columns)
     subcontractor_df["Service_Fee_Original"] = (
         subcontractor_df[service_fee_column].apply(safe_numeric) if service_fee_column else 0.0

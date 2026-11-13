@@ -55,6 +55,20 @@ def is_blank(value):
     return pd.isna(value) or str(value).strip() == ""
 
 
+# Nationality values that mean Saudi (compared case- and space-insensitively, whole value
+# only, so "Non-Saudi" never matches). ERP exports differ: English, abbreviations, Arabic.
+SAUDI_NATIONALITY_VALUES = frozenset({
+    "saudi", "saudi arabian", "saudi arabia", "ksa", "k.s.a", "k.s.a.",
+    "سعودي", "سعودى", "سعودية", "سعوديه",
+})
+
+
+def is_saudi_nationality(value) -> bool:
+    if is_blank(value):
+        return False
+    return _WHITESPACE_RE.sub(" ", str(value).strip()).lower() in SAUDI_NATIONALITY_VALUES
+
+
 def clean_lookup_text(value):
     if pd.isna(value):
         return ""

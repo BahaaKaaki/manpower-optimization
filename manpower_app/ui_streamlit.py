@@ -47,6 +47,7 @@ from manpower_app.utils import (
     clean_lookup_text,
     detect_service_fee_column,
     is_blank,
+    is_saudi_nationality,
     normalize_lookup_text,
     safe_divide,
     safe_numeric,
@@ -682,7 +683,7 @@ def run_app() -> None:
                     )
                     st.stop()
             
-                inhouse_df['Is_Saudi'] = (inhouse_df['Nationality'] == 'SAUDI').astype(int)
+                inhouse_df['Is_Saudi'] = inhouse_df['Nationality'].apply(is_saudi_nationality).astype(int)
                 inhouse_df['Cost_Per_Employee'] = inhouse_df['Total Paid'] + inhouse_df['Total Unpaid']
                 inhouse_df['Fully_Loaded_Inhouse_Cost_Per_Employee'] = inhouse_df.apply(
                     calculate_inhouse_fully_loaded_employee_cost,
@@ -771,7 +772,7 @@ def run_app() -> None:
                     )
                     st.stop()
             
-                subcontractor_df['Is_Saudi'] = (subcontractor_df['Nationality'] == 'SAUDI').astype(int)
+                subcontractor_df['Is_Saudi'] = subcontractor_df['Nationality'].apply(is_saudi_nationality).astype(int)
             
                 service_fee_column = detect_service_fee_column(subcontractor_df.columns)
                 subcontractor_df['Service_Fee_Original'] = subcontractor_df[service_fee_column].apply(safe_numeric) if service_fee_column else 0.0

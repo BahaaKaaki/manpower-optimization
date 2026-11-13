@@ -87,7 +87,8 @@ def calculate_outsource_employee_cost(
 
     insurance_cost = get_numeric_from_row(
         row,
-        ["Insurance Costs", "Insurance Cost", "Medical Insurance Cost"],
+        # "Insurance" is the header in CPC's ERP export; blank or 0 falls back to the supplier default.
+        ["Insurance Costs", "Insurance Cost", "Medical Insurance Cost", "Medical Insurance", "Insurance"],
     )
     cost += insurance_cost if insurance_cost > 0 else get_insurance_cost(row.get("Sponser"))
 

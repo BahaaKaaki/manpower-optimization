@@ -248,8 +248,9 @@ def _input_format_section() -> dict[str, Any]:
             "Basic",
         ],
         "nationality_detection": (
-            "A row is counted as Saudi when its 'Nationality' value matches 'SAUDI' "
-            "(case- and whitespace-insensitive — 'Saudi', 'saudi', ' SAUDI ' all count)."
+            "A row is counted as Saudi when its whole 'Nationality' value is Saudi, Saudi "
+            "Arabian, Saudi Arabia, KSA or the Arabic سعودي / سعودية (case- and "
+            "whitespace-insensitive). 'Non-Saudi' and any other value count as non-Saudi."
         ),
         "tenure_detection": (
             "If the inhouse sheet has any of: 'Hire Date', 'Date of Joining', 'Joining Date', "
