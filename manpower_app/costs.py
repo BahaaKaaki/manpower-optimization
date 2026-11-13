@@ -83,30 +83,35 @@ def get_insurance_cost(sponsor):
     return 38
 
 
+def outsource_insurance(row) -> float:
+    """Monthly insurance for one outsourced worker: the payroll's own amount, or the supplier
+    default when the column is missing, blank or 0. ("Insurance" is the header in CPC's ERP.)"""
+    insurance_cost = get_numeric_from_row(row, INSURANCE_COLUMN.candidates)
+    return insurance_cost if insurance_cost > 0 else get_insurance_cost(row.get("Sponser"))
+
+
+def outsource_service_margin(row, service_fee_column=None) -> float:
+    """Monthly service charge (supplier margin) for one outsourced worker."""
+    if service_fee_column:
+        return safe_numeric(row.get(service_fee_column))
+    return get_numeric_from_row(row, SERVICE_MARGIN_COLUMN.candidates)
+
+
 def calculate_outsource_employee_cost(
     row,
     service_fee_column=None,
     negotiated_service_margin=False,
     extra_cost_columns: Sequence = (),
 ):
-    cost = calculate_outsource_base_employee_cost(row, extra_cost_columns=extra_cost_columns)
-
-    # "Insurance" is the header in CPC's ERP export; blank or 0 falls back to the supplier default.
-    insurance_cost = get_numeric_from_row(row, INSURANCE_COLUMN.candidates)
-    cost += insurance_cost if insurance_cost > 0 else get_insurance_cost(row.get("Sponser"))
-
-    service_margin = (
-        safe_numeric(row.get(service_fee_column))
-        if service_fee_column
-        else get_numeric_from_row(row, SERVICE_MARGIN_COLUMN.candidates)
-    )
     # The `negotiated_service_margin` flag historically capped the workbook's per-row
     # margin at 500 SAR (the assumed "negotiated floor"). That floor is now the user's
     # responsibility via the settings.negotiated_service_margin input on the LP path,
     # so the flag is kept for the call-site signature but no longer mutates the cost.
-    cost += service_margin
-
-    return cost
+    return (
+        calculate_outsource_base_employee_cost(row, extra_cost_columns=extra_cost_columns)
+        + outsource_insurance(row)
+        + outsource_service_margin(row, service_fee_column)
+    )
 
 
 def calculate_outsource_base_employee_cost(row, extra_cost_columns: Sequence = ()):

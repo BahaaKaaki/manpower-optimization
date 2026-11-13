@@ -10,11 +10,14 @@ def build_results_workbook(
     summary_data: dict[str, list[object]],
     processing_debug_df: pd.DataFrame | None = None,
     audit_df: pd.DataFrame | None = None,
+    cost_basis_df: pd.DataFrame | None = None,
 ) -> bytes:
-    """Build the Excel workbook returned by the Streamlit download button."""
+    """Build the results workbook (desktop export and Streamlit download)."""
     output_buffer = io.BytesIO()
     with pd.ExcelWriter(output_buffer, engine="openpyxl") as writer:
         results_df.to_excel(writer, sheet_name="Optimization Results", index=False)
+        if cost_basis_df is not None and not cost_basis_df.empty:
+            cost_basis_df.to_excel(writer, sheet_name="Cost Basis", index=False)
         if audit_df is not None:
             audit_df.to_excel(writer, sheet_name="Optimization Audit", index=False)
         if processing_debug_df is not None:

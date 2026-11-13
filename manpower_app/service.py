@@ -13,6 +13,8 @@ from manpower_app.costs import (
     cap_outsourced_at_inhouse,
     detect_extra_cost_columns,
     extra_cost_amount,
+    outsource_insurance,
+    outsource_service_margin,
     summarize_extra_cost_columns,
 )
 from manpower_app.costs import bump_inhouse_non_saudi_above_outsourced
@@ -192,6 +194,90 @@ def resolve_family_saudization_rates(settings: OptimizationSettings) -> dict[str
         normalize_lookup_text(family): rate
         for family, rate in family_saudization_rates_by_name(settings).items()
     }
+
+
+# Cost basis view: per family, the payroll costs, where they come from, the cost the model
+# used, and the most a supplier can charge before outsourcing stops saving money.
+COST_BASIS_COLUMNS: tuple[str, ...] = (
+    "Job Family",
+    "Outsourceability Type",
+    "In-house Non-Saudi Cost",
+    "In-house Cost Source",
+    "Outsourced Cost",
+    "Outsourced Cost Source",
+    "Outsourced Cost Used by Model",
+    "Service Charge Today",
+    "Max Service Charge",
+    "Service Charge Headroom",
+)
+_OUTSOURCEABLE_TYPES = frozenset({"Fully Outsourceable", "Partially Outsourceable"})
+
+
+def _add_cost_basis_columns(
+    data: pd.DataFrame,
+    inhouse_non_saudi_payroll: pd.Series,
+    outsourced_base_payroll: pd.Series | None,
+    settings: "OptimizationSettings",
+) -> pd.DataFrame:
+    """Columns for the cost basis view (see COST_BASIS_COLUMNS).
+
+    Max Service Charge = in-house non-Saudi cost - outsourced base cost - insurance, both
+    from the payroll: the monthly service charge per person at which outsourcing the family
+    costs the same as employing a non-Saudi in-house. Headroom = that minus today's average
+    charge; negative means outsourcing that family costs more than employing in-house. Only
+    filled when both costs come from the payroll and the family may be outsourced."""
+    data["In-house Non-Saudi Cost"] = inhouse_non_saudi_payroll
+    original = (
+        data["Avg Cost Outsourced Original"]
+        if "Avg Cost Outsourced Original" in data.columns
+        else data["Avg Cost Outsourced"]
+    )
+    data["Outsourced Cost"] = original
+    data["Outsourced Cost Used by Model"] = data[OUTSOURCED_UNIT_COST_BASIS_COLUMN]
+    if "In-house Cost Source" not in data.columns:
+        data["In-house Cost Source"] = "Payroll"
+    if "Outsourced Cost Source" not in data.columns:
+        data["Outsourced Cost Source"] = "Payroll"
+    discount = settings.outsource_cost_discount
+
+    def outsourced_label(row) -> str:
+        source = str(row.get("Outsourced Cost Source") or "Payroll")
+        if discount is not None:
+            return f"Setting: {safe_numeric(discount):.0%} below the in-house non-Saudi cost (payroll: {source})"
+        parts = [source]
+        if settings.negotiated_rates:
+            parts.append("with the negotiated insurance and service charge")
+        payroll_non_saudi = safe_numeric(row.get("In-house Non-Saudi Cost"))
+        if payroll_non_saudi > 0 and safe_numeric(row.get("Outsourced Cost")) > payroll_non_saudi:
+            parts.append("capped at the in-house non-Saudi cost")
+        return "; ".join(parts)
+
+    def max_charge(index, row):
+        if row.get("Outsourceability Type") not in _OUTSOURCEABLE_TYPES:
+            return pd.NA
+        if row.get("In-house Cost Source") != "Payroll":
+            return pd.NA
+        if not str(row.get("Outsourced Cost Source", "")).startswith("Payroll"):
+            return pd.NA
+        base = outsourced_base_payroll.get(index) if outsourced_base_payroll is not None else pd.NA
+        insurance = row.get("Avg Outsourced Insurance", pd.NA)
+        if base is None or pd.isna(base) or insurance is None or pd.isna(insurance):
+            return pd.NA
+        return safe_numeric(row["In-house Non-Saudi Cost"]) - safe_numeric(base) - safe_numeric(insurance)
+
+    data["Max Service Charge"] = [max_charge(index, row) for index, row in data.iterrows()]
+    data["Outsourced Cost Source"] = [outsourced_label(row) for _, row in data.iterrows()]
+    today = (
+        data["Avg Outsourced Service Charge"]
+        if "Avg Outsourced Service Charge" in data.columns
+        else pd.Series(pd.NA, index=data.index)
+    )
+    data["Service Charge Today"] = today
+    data["Service Charge Headroom"] = [
+        safe_numeric(maximum) - safe_numeric(current) if pd.notna(maximum) and pd.notna(current) else pd.NA
+        for maximum, current in zip(data["Max Service Charge"], today)
+    ]
+    return data
 
 
 def dataframe_records(df: pd.DataFrame) -> list[dict[str, Any]]:
@@ -383,6 +469,10 @@ def _inject_custom_family_rows(
                 else 0.0 if spec.outsourceability == "Not Outsourceable"
                 else 0.5
             ),
+            "In-house Cost Source": "Entered in the app",
+            "Outsourced Cost Source": "Entered in the app",
+            "Avg Outsourced Insurance": pd.NA,
+            "Avg Outsourced Service Charge": pd.NA,
         })
     if not new_rows:
         return optimization_df
@@ -642,12 +732,23 @@ def process_workbook(
         ),
         axis=1,
     )
+    # Insurance and supplier service charge per worker, for the cost basis / breakeven view.
+    subcontractor_df["Insurance_Per_Employee"] = (
+        subcontractor_df.apply(outsource_insurance, axis=1) if not subcontractor_df.empty else 0.0
+    )
+    subcontractor_df["Service_Charge_Per_Employee"] = (
+        subcontractor_df.apply(lambda row: outsource_service_margin(row, service_fee_column), axis=1)
+        if not subcontractor_df.empty
+        else 0.0
+    )
     subcontractor_summary = subcontractor_df.groupby("Job_Family").agg({
         "No": "count",
         "Is_Saudi": "sum",
         "Outsource_Base_Cost_Excluding_Insurance_Service": "sum",
         "Cost_Per_Employee": "sum",
         "Negotiated_Cost_Per_Employee": "sum",
+        "Insurance_Per_Employee": "mean",
+        "Service_Charge_Per_Employee": "mean",
     }).rename(columns={"No": "Total_Outsourced", "Is_Saudi": "Saudi_Outsourced"})
     subcontractor_summary["Cost_Outsourced"] = subcontractor_summary["Cost_Per_Employee"]
     subcontractor_summary["Avg_Cost_Per_Employee"] = subcontractor_summary.apply(
@@ -705,6 +806,18 @@ def process_workbook(
         avg_cost_outsourced_negotiated = (
             outsource_row["Avg_Negotiated_Cost_Per_Employee"] if outsource_row is not None else 0
         )
+        # Where each unit cost comes from (shown in the cost basis view). The estimates mirror
+        # resolve_average_costs below: no outsourced staff -> 60% of the Saudi in-house cost
+        # (or 80% of non-Saudi); no in-house staff -> 120% of the outsourced cost.
+        inhouse_cost_source = "Payroll" if total_inhouse > 0 else "Estimated: 120% of outsourced cost"
+        if total_outsourced > 0:
+            outsourced_cost_source = "Payroll"
+        elif safe_numeric(avg_cost_inhouse_saudi) > 0:
+            outsourced_cost_source = "Estimated: 60% of Saudi in-house cost"
+        elif safe_numeric(avg_cost_inhouse_non_saudi) > 0:
+            outsourced_cost_source = "Estimated: 80% of non-Saudi in-house cost"
+        else:
+            outsourced_cost_source = "No cost data"
         ratio_rule, _, _ = lookup_ratio_rule(job_family, ratio_rules)
         custom_spec = custom_by_name.get(job_family)
         if custom_spec is not None:
@@ -757,6 +870,14 @@ def process_workbook(
                 "HQ Inhouse Count": hq_inhouse_count,
                 "Max Outsource Ratio": max_outsource_ratio,
                 "Max Outsource Ratio Value": max_outsource_ratio_value,
+                "In-house Cost Source": inhouse_cost_source,
+                "Outsourced Cost Source": outsourced_cost_source,
+                "Avg Outsourced Insurance": (
+                    safe_numeric(outsource_row["Insurance_Per_Employee"]) if outsource_row is not None else pd.NA
+                ),
+                "Avg Outsourced Service Charge": (
+                    safe_numeric(outsource_row["Service_Charge_Per_Employee"]) if outsource_row is not None else pd.NA
+                ),
             })
 
     optimization_df = pd.DataFrame(optimization_data)
@@ -1033,6 +1154,14 @@ def prepare_model_data(
         axis=1,
     )
 
+    # Payroll-based costs before the model's adjustments below, for the cost basis view.
+    inhouse_non_saudi_payroll = data["Fully Loaded Cost per In-house Non-Saudi Employee"].copy()
+    outsourced_base_payroll = (
+        data["Avg Outsourced Base Cost Excluding Insurance Service"].copy()
+        if "Avg Outsourced Base Cost Excluding Insurance Service" in data.columns
+        else None
+    )
+
     if "Avg Cost Outsourced Original" in data.columns:
         data["Avg Cost Outsourced"] = data["Avg Cost Outsourced Original"]
 
@@ -1103,6 +1232,7 @@ def prepare_model_data(
             (1.0 - discount) * data["Fully Loaded Cost per In-house Non-Saudi Employee"]
         )
     data[LEGACY_OUTSOURCED_COST_BASIS_COLUMN] = data[OUTSOURCED_UNIT_COST_BASIS_COLUMN]
+    data = _add_cost_basis_columns(data, inhouse_non_saudi_payroll, outsourced_base_payroll, settings)
 
     profession_saudization_rates = resolve_family_saudization_rates(settings)
 
@@ -1192,6 +1322,18 @@ def prepare_model_data(
     return data, metadata
 
 
+def cost_basis_frame(data: pd.DataFrame) -> pd.DataFrame:
+    """The client-facing Cost Basis sheet: one row per family, SAR per person per month."""
+    frame = data[[column for column in COST_BASIS_COLUMNS if column in data.columns]].copy()
+    money = [
+        column for column in frame.columns
+        if column.endswith(("Cost", "Used by Model")) or column.startswith(("Service Charge", "Max Service"))
+    ]
+    for column in money:
+        frame[column] = pd.to_numeric(frame[column], errors="coerce").round(0)
+    return frame
+
+
 def calculate_target_split_from_data(data: pd.DataFrame) -> pd.DataFrame:
     target_rows = []
     for _, row in data.iterrows():
@@ -1220,6 +1362,7 @@ def run_optimization(processed: ProcessedWorkbook, settings: OptimizationSetting
     export_bytes = build_results_workbook(
         optimized_results["results_df"],
         summary_data,
+        cost_basis_df=cost_basis_frame(data),
     )
     return {
         "data": data,
