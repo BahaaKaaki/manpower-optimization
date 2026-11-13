@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import { CostBasisTable } from "../components/CostBasisTable";
 import { DataTable, type ColumnDef } from "../components/DataTable";
 import { DonutChart } from "../components/DonutChart";
 import type { DetailTab, OptimizationResponse } from "../types";
@@ -662,6 +663,14 @@ export function ResultsDashboard({
           <h3>Recommended Manpower Mix</h3>
         </div>
         <FamilyRecommendations results={optimization.results} modelRows={optimization.model_processing} />
+      </section>
+
+      <section className="output-family-section">
+        <div className="output-section-head">
+          <span className="output-eyebrow">Costs</span>
+          <h3>Cost Basis and Supplier Headroom</h3>
+        </div>
+        <CostBasisTable rows={optimization.model_processing} />
       </section>
 
       {debugEnabled ? (
