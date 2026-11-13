@@ -109,9 +109,20 @@ type AppShellProps = {
   onOpenGuide?: () => void;
   /** Signs out and returns to the password screen. */
   onLock?: () => void;
+  /** Opens the change-password dialog. */
+  onChangePassword?: () => void;
   onNavigate?: (stage: AppStage) => void;
   children: React.ReactNode;
 };
+
+function KeyIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="5.5" cy="10.5" r="3" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M7.7 8.3L13.5 2.5m-2 2 1.6 1.6M10 6l1.4 1.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 function LockIcon() {
   return (
@@ -149,6 +160,7 @@ export function AppShell({
   onDownload,
   onOpenGuide,
   onLock,
+  onChangePassword,
   onNavigate,
   children,
 }: AppShellProps) {
@@ -257,6 +269,18 @@ export function AppShell({
               >
                 <GuideIcon />
                 <span>Guide</span>
+              </button>
+            )}
+            {onChangePassword && (
+              <button
+                type="button"
+                className="topbar-guide-btn"
+                onClick={onChangePassword}
+                aria-label="Change the app password"
+                title="Change the app password"
+              >
+                <KeyIcon />
+                <span>Password</span>
               </button>
             )}
             {onLock && (

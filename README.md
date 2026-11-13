@@ -172,9 +172,11 @@ Place these files next to `Manpower Tool.py` when available:
 
 ## App password
 
-The app opens on a password screen. The engine checks the password (`POST /auth/login` in `manpower_api/auth.py`) and returns a session token; every other API route except `/health` answers `401` without it, so the web deploy is protected too, not only the desktop window. Only a salted PBKDF2-SHA256 hash is stored in the code (`DEFAULT_PASSWORD_HASH`); five wrong attempts lock login for five minutes; sessions last 12 hours and end when the app (engine) restarts. **Lock** in the top bar signs out.
+The app opens on a password screen. The engine checks the password (`POST /auth/login` in `manpower_api/auth.py`) and returns a session token; every other API route except `/health` answers `401` without it, so the web deploy is protected too, not only the desktop window. Only salted PBKDF2-SHA256 hashes are stored. Sessions last 12 hours and end when the engine restarts (every desktop launch). **Lock** in the top bar signs out.
 
-To change the password, run `python scripts/set_app_password.py` (asks for it twice, prints a hash), then either replace `DEFAULT_PASSWORD_HASH` and rebuild the desktop installer, or set `MANPOWER_PASSWORD_HASH` on the web / Docker / Azure app and restart it. Never commit the password itself.
+**Changing it.** **Password** in the top bar changes it from inside the app (current password + new one of at least 10 characters); other open sessions are signed out. The new hash is written to `app_password.hash` in the app's data folder (`MANPOWER_DATA_DIR`, else `%LOCALAPPDATA%\ManpowerOptimization` on Windows, `~/Library/Application Support/ManpowerOptimization` on macOS, `~/.local/share/ManpowerOptimization` elsewhere), so no new installer is needed. Where the hash comes from, first match wins: the `MANPOWER_PASSWORD_HASH` environment variable (web / Docker / Azure; the in-app change is then disabled because the server owns it), the data-folder file, then `DEFAULT_PASSWORD_HASH` in the code (what the installer ships with). `python scripts/set_app_password.py` prints a hash for either of the first and last. To reset a forgotten in-app password, delete `app_password.hash`; the installer's password applies again. Never commit the password itself.
+
+**Guessing.** Five wrong passwords from one computer lock that computer out for five minutes; 50 across all computers lock everyone out for the rest of the window. Behind a reverse proxy (Azure App Service), set `MANPOWER_TRUST_PROXY_HEADERS=1` so the computer is identified by the proxy's `X-Forwarded-For` hop rather than the proxy itself. The interactive API docs (`/docs`, `/openapi.json`) are off unless `MANPOWER_API_DOCS=1`.
 
 ## App icon
 

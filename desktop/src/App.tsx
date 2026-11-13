@@ -18,6 +18,7 @@ import { missingCostColumnCount } from "./components/CostColumnsCheck";
 import { AppShell, type StageBadge } from "./features/AppShell";
 import { AssumptionsPanel } from "./features/AssumptionsPanel";
 import { BUConfigurationPanel } from "./features/BUConfigurationPanel";
+import { ChangePasswordDialog } from "./features/ChangePasswordDialog";
 import { LockScreen } from "./features/LockScreen";
 import { UserGuide } from "./features/UserGuide";
 import { BUSelectionWorkspace, BUSINESS_UNITS } from "./features/BUSelectionWorkspace";
@@ -143,6 +144,7 @@ export default function App() {
   const [activeBU, setActiveBU] = useState<BusinessUnitCode | null>(null);
   const [configuringBU, setConfiguringBU] = useState<BusinessUnitCode | null>(null);
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
+  const [passwordDialogOpen, setPasswordDialogOpen] = useState<boolean>(false);
   // True once the active BU has at least one of profession/activity/job-family
   // mappings populated. When false, the Upload screen renders a hard-block
   // card instead of the drop zone. Polled when activeBU changes and after
@@ -565,6 +567,7 @@ export default function App() {
       onDownload={optimization ? () => void downloadResults() : undefined}
       onOpenGuide={() => setGuideOpen(true)}
       onLock={() => void lockApp()}
+      onChangePassword={() => setPasswordDialogOpen(true)}
       onNavigate={handleNavigate}
     >
       {error ? (
@@ -685,6 +688,7 @@ export default function App() {
       {apiReady && debugEnabled && stage !== "home" ? <AssumptionsPanel /> : null}
     </AppShell>
     <UserGuide open={guideOpen} onClose={() => setGuideOpen(false)} />
+    <ChangePasswordDialog open={passwordDialogOpen} onClose={() => setPasswordDialogOpen(false)} />
     </>
   );
 }

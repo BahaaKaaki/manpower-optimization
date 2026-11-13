@@ -135,6 +135,34 @@ export async function checkSession(): Promise<boolean> {
   return response.ok;
 }
 
+export type SessionInfo = { canChangePassword: boolean };
+
+/** Whether this installation lets the user change the password in the app (false when the
+ *  server's MANPOWER_PASSWORD_HASH setting owns it). */
+export async function fetchSessionInfo(): Promise<SessionInfo> {
+  const response = await apiFetch("/auth/session");
+  if (!response.ok) return { canChangePassword: false };
+  const payload = (await response.json()) as { can_change_password?: boolean };
+  return { canChangePassword: payload.can_change_password !== false };
+}
+
+export async function changePassword(currentPassword: string, newPassword: string): Promise<LoginResult> {
+  const response = await apiFetch("/auth/change-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+  if (response.ok) return { ok: true };
+  let message = "The password couldn't be changed. Try again.";
+  try {
+    const payload = await response.json();
+    if (typeof payload.detail === "string") message = payload.detail;
+  } catch {
+    // keep the generic message
+  }
+  return { ok: false, message };
+}
+
 export async function logout(): Promise<void> {
   try {
     if (sessionToken) await apiFetch("/auth/logout", { method: "POST" });
