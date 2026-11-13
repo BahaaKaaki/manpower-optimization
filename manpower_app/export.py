@@ -12,11 +12,14 @@ def build_results_workbook(
     audit_df: pd.DataFrame | None = None,
     cost_basis_df: pd.DataFrame | None = None,
     supplier_headroom_df: pd.DataFrame | None = None,
+    family_changes_df: pd.DataFrame | None = None,
 ) -> bytes:
     """Build the results workbook (desktop export and Streamlit download)."""
     output_buffer = io.BytesIO()
     with pd.ExcelWriter(output_buffer, engine="openpyxl") as writer:
         results_df.to_excel(writer, sheet_name="Optimization Results", index=False)
+        if family_changes_df is not None and not family_changes_df.empty:
+            family_changes_df.to_excel(writer, sheet_name="Family Changes", index=False)
         if cost_basis_df is not None and not cost_basis_df.empty:
             cost_basis_df.to_excel(writer, sheet_name="Cost Basis", index=False)
         if supplier_headroom_df is not None and not supplier_headroom_df.empty:

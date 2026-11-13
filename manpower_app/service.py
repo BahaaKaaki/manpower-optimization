@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from dataclasses import dataclass, field
 from typing import Any, BinaryIO
 
@@ -10,6 +11,7 @@ from manpower_app.costs import (
     calculate_inhouse_fully_loaded_employee_cost,
     calculate_outsource_base_employee_cost,
     cap_outsourced_at_inhouse,
+    DEFAULT_SAUDI_COST_PREMIUM,
     detect_extra_cost_columns,
     extra_cost_amount,
     summarize_extra_cost_columns,
@@ -162,6 +164,9 @@ class OptimizationSettings:
     job_family_mapping: dict[str, str] = field(default_factory=dict)
     # Tier 5: target manpower plan mode. Empty defaults preserve historical behavior.
     optimization_mode: str = "current"  # "current" | "target"
+    # Recorded in the export's Summary sheet (the API fills payroll_file from the upload).
+    bu_code: str | None = None
+    payroll_file: str | None = None
     target_headcounts: dict[str, int] = field(default_factory=dict)
     # R6: per-(family, activity) target headcounts for target mode. When supplied,
     # this is the source of truth for BOTH each family's total headcount (= sum of
@@ -1446,12 +1451,143 @@ def calculate_target_split_from_data(data: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(target_rows)
 
 
+FAMILY_CHANGE_COLUMNS = (
+    "Job Family",
+    "Outsourceability Type",
+    "Current Saudi",
+    "Current Non-Saudi",
+    "Current Outsourced",
+    "Recommended Saudi",
+    "Recommended Non-Saudi",
+    "Recommended Outsourced",
+    "Change in Outsourced",
+    "Current Monthly Cost (SAR)",
+    "Recommended Monthly Cost (SAR)",
+    "Monthly Saving (SAR)",
+    "Outsourcing Costs More Than In-house",
+    "Extra Cost at Payroll Prices (SAR)",
+    "Payroll Saudi / Non-Saudi Cost",
+    "Saudi Pay Premium Used",
+    "Cost Notes",
+)
+
+
+def family_changes_frame(data: pd.DataFrame, results_df: pd.DataFrame, settings: OptimizationSettings) -> pd.DataFrame:
+    """Per job family: today's mix against the recommendation, the monthly cost of each in the
+    model and the saving, largest saving first.
+
+    "Outsourcing Costs More Than In-house" marks outsourceable families whose suppliers cost
+    more than in-house non-Saudi staff at payroll prices. The model deliberately treats
+    outsourcing as no dearer there (so the outsourceability rules decide), which means a move to
+    outsourcing shows no saving in the model but adds "Extra Cost at Payroll Prices".
+
+    "Payroll Saudi / Non-Saudi Cost" is the payroll's own ratio (Total Paid + Total Unpaid) for
+    families with both; the model splits in-house cost with the Saudi pay premium instead."""
+    if data.empty or results_df.empty:
+        return pd.DataFrame(columns=list(FAMILY_CHANGE_COLUMNS))
+    is_target = settings.optimization_mode == "target"
+    premium = safe_numeric(settings.saudi_cost_premium) or DEFAULT_SAUDI_COST_PREMIUM
+    recommended = results_df.drop_duplicates("Job Family").set_index("Job Family")
+    rows = []
+    for _, row in data.iterrows():
+        family = row["Job Family"]
+        if family not in recommended.index:
+            continue
+        plan = recommended.loc[family]
+        current_saudi = int(safe_numeric(row.get("Current Total In-house Saudi")))
+        current_non_saudi = int(safe_numeric(row.get("Current In-House Non-Saudi Count")))
+        current_outsourced = int(safe_numeric(row.get("Current Outsourced Count")))
+        recommended_outsourced = int(safe_numeric(plan.get("Outsourced Labor")))
+        outsourceable = row.get("Outsourceability Type") in _OUTSOURCEABLE_TYPES
+        inhouse_non_saudi = safe_numeric(row.get("In-house Non-Saudi Cost"))
+        outsourced_payroll = safe_numeric(row.get("Outsourced Cost"))
+        dearer = bool(
+            outsourceable
+            and settings.outsource_cost_discount is None
+            and not settings.negotiated_rates
+            and inhouse_non_saudi > 0
+            and outsourced_payroll > inhouse_non_saudi
+        )
+        extra_moves = max(0, recommended_outsourced - current_outsourced)
+        saudi_avg = safe_numeric(row.get("Avg Cost Saudi Inhouse"))
+        non_saudi_avg = safe_numeric(row.get("Avg Cost Non-Saudi Inhouse"))
+        ratio = (
+            round(saudi_avg / non_saudi_avg, 2)
+            if current_saudi > 0 and current_non_saudi > 0 and non_saudi_avg > 0
+            else pd.NA
+        )
+        notes = []
+        if str(row.get("In-house Cost Source") or "Payroll") != "Payroll":
+            notes.append(f"In-house cost {row.get('In-house Cost Source')}")
+        outsourced_source = str(row.get("Outsourced Cost Source") or "Payroll")
+        if not outsourced_source.startswith("Payroll"):
+            notes.append(f"Outsourced cost {outsourced_source}")
+        entry = {
+            "Job Family": family,
+            "Outsourceability Type": row.get("Outsourceability Type"),
+            "Current Saudi": current_saudi,
+            "Current Non-Saudi": current_non_saudi,
+            "Current Outsourced": current_outsourced,
+            "Recommended Saudi": int(safe_numeric(plan.get("Saudi Labor"))),
+            "Recommended Non-Saudi": int(safe_numeric(plan.get("In-House Non-Saudi Labor"))),
+            "Recommended Outsourced": recommended_outsourced,
+            "Change in Outsourced": recommended_outsourced - current_outsourced,
+            "Recommended Monthly Cost (SAR)": round(safe_numeric(plan.get("Total Cost (SAR)")), 2),
+            "Outsourcing Costs More Than In-house": "Yes" if dearer else "No",
+            "Extra Cost at Payroll Prices (SAR)": (
+                round((outsourced_payroll - inhouse_non_saudi) * extra_moves, 2) if dearer else 0.0
+            ),
+            "Payroll Saudi / Non-Saudi Cost": ratio,
+            "Saudi Pay Premium Used": round(premium, 2),
+            "Cost Notes": "; ".join(notes),
+        }
+        if not is_target:
+            current_cost = current_outsourced * safe_numeric(row.get("Avg Cost Outsourced")) + safe_numeric(
+                row.get("Current In-House Count")
+            ) * safe_numeric(row.get("Fully Loaded Cost per In-house Employee"))
+            entry["Current Monthly Cost (SAR)"] = round(current_cost, 2)
+            entry["Monthly Saving (SAR)"] = round(current_cost - entry["Recommended Monthly Cost (SAR)"], 2)
+        rows.append(entry)
+    frame = pd.DataFrame(rows)
+    frame = frame[[column for column in FAMILY_CHANGE_COLUMNS if column in frame.columns]]
+    if "Monthly Saving (SAR)" in frame.columns:
+        frame = frame.sort_values("Monthly Saving (SAR)", ascending=False, kind="stable")
+    return frame.reset_index(drop=True)
+
+
+def _within_family_saudi_cost_ratio(changes: pd.DataFrame) -> float | None:
+    """Each family's payroll Saudi / non-Saudi cost ratio (Total Paid + Total Unpaid), averaged
+    over the families that have both, weighted by in-house headcount. Comparing within families
+    keeps the BU's mix of roles from distorting it; set it against the Saudi pay premium."""
+    column = "Payroll Saudi / Non-Saudi Cost"
+    if changes.empty or column not in changes.columns:
+        return None
+    rows = changes[changes[column].notna()]
+    if rows.empty:
+        return None
+    weights = rows["Current Saudi"].astype(float) + rows["Current Non-Saudi"].astype(float)
+    if weights.sum() <= 0:
+        return None
+    return float((rows[column].astype(float) * weights).sum() / weights.sum())
+
+
 def run_optimization(processed: ProcessedWorkbook, settings: OptimizationSettings) -> dict[str, Any]:
     data, metadata = prepare_model_data(processed, settings)
     optimized_results = build_optimized_results(
         data, metadata[OPTIMIZATION_STATUS_KEY], mode=settings.optimization_mode
     )
     audit_df = build_optimization_audit(data, metadata, settings)
+    family_changes = family_changes_frame(data, optimized_results["results_df"], settings)
+    dearer = (
+        family_changes[family_changes["Outsourcing Costs More Than In-house"] == "Yes"]
+        if not family_changes.empty
+        else family_changes
+    )
+    metadata["payroll_saudi_cost_ratio"] = _within_family_saudi_cost_ratio(family_changes)
+    metadata["dearer_outsourcing_families"] = [str(family) for family in dearer.get("Job Family", [])]
+    metadata["extra_cost_at_payroll_prices"] = (
+        safe_numeric(dearer["Extra Cost at Payroll Prices (SAR)"].sum()) if not dearer.empty else 0.0
+    )
     summary_data = build_summary_data(optimized_results, metadata, settings)
     # Client-facing export: just the Optimization Results + Summary sheets.
     # The Model Processing and Optimization Audit sheets are debug artifacts
@@ -1462,6 +1598,7 @@ def run_optimization(processed: ProcessedWorkbook, settings: OptimizationSetting
         summary_data,
         cost_basis_df=cost_basis_frame(data),
         supplier_headroom_df=supplier_headroom,
+        family_changes_df=family_changes,
     )
     return {
         "data": data,
@@ -1471,6 +1608,7 @@ def run_optimization(processed: ProcessedWorkbook, settings: OptimizationSetting
         "summary_data": summary_data,
         "export_bytes": export_bytes,
         "supplier_headroom": supplier_headroom,
+        "family_changes": family_changes,
     }
 
 
@@ -1491,6 +1629,13 @@ def build_summary_data(
     is_target = settings.optimization_mode == "target"
     rows: list[tuple[str, object]] = [
         ("Optimization Mode", "Target Manpower Plan" if is_target else "Optimize Current Manpower"),
+    ]
+    if settings.bu_code:
+        rows.append(("Business Unit", settings.bu_code))
+    if settings.payroll_file:
+        rows.append(("Payroll File", settings.payroll_file))
+    rows += [
+        ("Run Date", date.today().isoformat()),
         ("Total Cost (SAR / Month)", f"{payroll_results['total_cost']:,.0f}"),
     ]
     # Today's payroll and the saving, so the export carries the headline numbers (current mode
@@ -1520,7 +1665,35 @@ def build_summary_data(
         ("Risk Factor", f"{settings.risk_factor:.2f}"),
         ("Tenure Constraint Active", "Yes" if metadata["tenure_constraint_active"] else "No"),
         ("Tenure Threshold (Years)", f"{settings.tenure_threshold_years:.1f}" if settings.protect_tenured_inhouse else "N/A"),
+        (
+            "High-Performer Protection",
+            f"Score {safe_numeric(settings.high_performer_threshold):g} and above"
+            if settings.protect_high_performers and not is_target
+            else "Off",
+        ),
+        (
+            "Negotiated Rates",
+            f"Insurance {safe_numeric(settings.negotiated_insurance_cost):,.0f} + service charge "
+            f"{safe_numeric(settings.negotiated_service_margin):,.0f} SAR per outsourced worker"
+            if settings.negotiated_rates
+            else "Off",
+        ),
+        ("Saudi Pay Premium", f"{safe_numeric(settings.saudi_cost_premium) or DEFAULT_SAUDI_COST_PREMIUM:.2f}"),
     ]
+    payroll_ratio = metadata.get("payroll_saudi_cost_ratio")
+    if payroll_ratio:
+        rows.append(("Payroll Saudi / Non-Saudi Cost Within Families (Total Paid + Unpaid)", f"{safe_numeric(payroll_ratio):.2f}"))
+    rows.append((
+        "Outsource Cost Discount",
+        f"{safe_numeric(settings.outsource_cost_discount):.0%}" if settings.outsource_cost_discount is not None else "Not set",
+    ))
+    dearer_families = metadata.get("dearer_outsourcing_families") or []
+    if dearer_families:
+        rows.append(("Families Where Outsourcing Costs More Than In-house", ", ".join(dearer_families)))
+        rows.append((
+            "Extra Cost of Their Recommended Moves at Payroll Prices (SAR / Month)",
+            f"{safe_numeric(metadata.get('extra_cost_at_payroll_prices')):,.0f}",
+        ))
     summary_data = {"Metric": [metric for metric, _ in rows], "Value": [value for _, value in rows]}
     # Per-family Saudization minimums that were active (0% = no family rule, so not listed).
     for family, rate in family_saudization_rates_by_name(settings).items():

@@ -8479,3 +8479,14 @@ html {
   font-weight: 700;
   color: var(--text-primary);
 }
+
+/* Warning inside a job family's detail: spans the whole detail grid. */
+.family-recommendation-detail .family-recommendation-warning {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+}
+
+/* Families where suppliers cost more than in-house staff, under the Output summary head. */
+.output-dearer-note {
+  margin: 0 0 12px;
+}

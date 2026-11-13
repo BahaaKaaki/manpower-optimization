@@ -68,6 +68,8 @@ export type Settings = {
   // driver recompute. Keyed family -> activity -> count.
   target_activity_splits: Record<string, Record<string, number>>;
   custom_families: CustomFamilySpec[];
+  // The active BU's code, recorded in the export's Summary sheet.
+  bu_code?: string | null;
 };
 
 export type FamilySummary = {
@@ -195,6 +197,9 @@ export type OptimizationResponse = {
   audit?: Record<string, number | string | boolean | null>[];
   // Per family and supplier: workers, today's charge, max charge, headroom.
   supplier_headroom?: Record<string, number | string | null>[];
+  // Per family: today's mix vs the recommendation, cost, saving, and whether outsourcing
+  // costs more than in-house staff at payroll prices (the "Family Changes" export sheet).
+  family_changes?: Record<string, number | string | null>[];
 };
 
 export type TargetSplitResponse = {

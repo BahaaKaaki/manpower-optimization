@@ -65,10 +65,17 @@ async function mergeActiveBUConfiguration(
     settings.family_saudization_rates,
   );
   if (!config) {
-    return { ...settings, family_saudization_rates: familySaudizationRates, family_protection: {}, family_risk_factors: {} };
+    return {
+      ...settings,
+      bu_code: activeBU,
+      family_saudization_rates: familySaudizationRates,
+      family_protection: {},
+      family_risk_factors: {},
+    };
   }
   return {
     ...settings,
+    bu_code: activeBU,
     family_saudization_rates: familySaudizationRates,
     family_protection: config.family_protection ?? {},
     family_risk_factors: config.family_risk_factors ?? {},
