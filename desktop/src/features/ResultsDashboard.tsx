@@ -402,8 +402,6 @@ function FamilyRecommendations({
         const currentCost = change ? toNumber(change["Current Monthly Cost (SAR)"]) : null;
         const hasCurrentCost = Boolean(change && change["Current Monthly Cost (SAR)"] !== null && change["Current Monthly Cost (SAR)"] !== undefined);
         const saving = change ? toNumber(change["Monthly Saving (SAR)"]) : 0;
-        const dearer = change ? String(change["Outsourcing Costs More Than In-house"]) === "Yes" : false;
-        const extraCost = change ? toNumber(change["Extra Cost at Payroll Prices (SAR)"]) : 0;
         return (
           <article className={`family-recommendation${isOpen ? " family-recommendation--open" : ""}`} key={family}>
             <button type="button" className="family-recommendation-main" onClick={() => toggleFamily(family)}>
@@ -467,16 +465,6 @@ function FamilyRecommendations({
                     <span>Monthly Saving</span>
                     <strong>{formatCurrency(saving)}</strong>
                   </div>
-                ) : null}
-                {dearer ? (
-                  <p className="field-caption field-caption--warn family-recommendation-warning">
-                    Suppliers cost more than in-house non-Saudi staff in this family. The model treats
-                    outsourcing as no dearer, so it shows no saving here
-                    {extraCost > 0
-                      ? `, but the recommended moves add about ${formatCurrency(extraCost)} a month at payroll prices`
-                      : ""}
-                    . Review these moves before deciding.
-                  </p>
                 ) : null}
               </div>
             ) : null}
@@ -544,14 +532,6 @@ export function ResultsDashboard({
   const costSaudi = toNumber(summary.total_cost_saudi);
   const costNonSaudi = toNumber(summary.total_cost_non_saudi);
   const costOutsourced = toNumber(summary.total_cost_outsourced);
-  const dearerRows = (optimization.family_changes ?? []).filter(
-    (row) => String(row["Outsourcing Costs More Than In-house"]) === "Yes",
-  );
-  const dearerFamilies = dearerRows.map((row) => String(row["Job Family"]));
-  const dearerExtraCost = dearerRows.reduce(
-    (total, row) => total + toNumber(row["Extra Cost at Payroll Prices (SAR)"]),
-    0,
-  );
   const rawStatus = String(summary.optimization_status || "");
   const statusDisplay = clientOptimizationStatusLabel(rawStatus);
   const statusTone = ["Optimal", "Matches v4"].includes(rawStatus) ? "optimal" : "fallback";
@@ -651,18 +631,6 @@ export function ResultsDashboard({
             </ul>
             <p>Change that rule on the User Assumptions step and run again.</p>
           </div>
-        ) : null}
-
-        {dearerFamilies.length > 0 ? (
-          <p className="field-caption field-caption--warn output-dearer-note" role="note">
-            In {dearerFamilies.length === 1 ? "1 family" : `${dearerFamilies.length} families`} (
-            {dearerFamilies.join(", ")}) suppliers cost more than in-house non-Saudi staff. The model
-            treats outsourcing as no dearer there
-            {dearerExtraCost > 0
-              ? `, so its moves add about ${formatCurrency(dearerExtraCost)} a month at payroll prices that the savings above don't show`
-              : ""}
-            . Open those families below before deciding.
-          </p>
         ) : null}
 
         <div className={`output-kpi-grid${isTargetMode ? "" : " output-kpi-grid--payroll"}`}>

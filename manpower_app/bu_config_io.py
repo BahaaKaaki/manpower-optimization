@@ -55,7 +55,7 @@ DRIVER_SUPERVISORS = sorted([
 ])
 
 COST_ASSUMPTIONS = [
-    ("Saudi pay premium", "How much more Saudi employees cost than non-Saudis (e.g. 1.10 = 10% more). Must be between 1.0 and 3.0. Blank = use the tool's default (1.10)."),
+    ("Saudi pay premium", "How much more Saudi employees cost than non-Saudis (e.g. 1.20 = 20% more). Must be between 1.0 and 3.0. Blank = use the tool's default (1.20). This is the starting value of the Saudi Labor Fully Loaded Cost Premium on the Inputs screen, where it can still be changed per run."),
     ("Outsource cost discount", "Fraction outsourced labor is cheaper than non Saudi in-house (between 0.0 and 1.0). Blank = use the workbook's per-family value."),
 ]
 
@@ -84,11 +84,6 @@ class BUConfigurationPayload:
     # (Engineer / Representative / Management).
     saudization_families: list[dict[str, Any]] | None = None
 
-    # Protection and Risk by family: {family: "keep_inhouse" | "keep_saudis" | "freeze"} and
-    # {family: risk factor 0-1}. Families not listed follow the scenario's settings.
-    family_protection: dict[str, str] = field(default_factory=dict)
-    family_risk_factors: dict[str, float] = field(default_factory=dict)
-
     def to_dict(self) -> dict[str, Any]:
         return {
             "profession_mapping": dict(self.profession_mapping),
@@ -104,8 +99,6 @@ class BUConfigurationPayload:
                 if self.saudization_families is not None
                 else None
             ),
-            "family_protection": dict(self.family_protection),
-            "family_risk_factors": dict(self.family_risk_factors),
         }
 
     @classmethod
@@ -123,16 +116,6 @@ class BUConfigurationPayload:
             saudi_cost_premium=payload.get("saudi_cost_premium"),
             outsource_cost_discount=payload.get("outsource_cost_discount"),
             saudization_families=_saudization_families_from_payload(payload.get("saudization_families")),
-            family_protection={
-                str(family): str(code)
-                for family, code in (payload.get("family_protection") or {}).items()
-                if str(code) in PROTECTION_LABELS
-            },
-            family_risk_factors={
-                str(family): max(0.0, min(1.0, float(rate)))
-                for family, rate in (payload.get("family_risk_factors") or {}).items()
-                if isinstance(rate, (int, float))
-            },
         )
 
     def is_empty(self) -> bool:
@@ -146,8 +129,6 @@ class BUConfigurationPayload:
             and self.saudi_cost_premium is None
             and self.outsource_cost_discount is None
             and self.saudization_families is None
-            and not self.family_protection
-            and not self.family_risk_factors
         )
 
 
@@ -159,10 +140,6 @@ DEFAULT_SAUDIZATION_FAMILIES: tuple[tuple[str, float], ...] = (
     ("Management", 0.35),
 )
 SAUDIZATION_SHEET = "Saudization by Family"
-PROTECTION_SHEET = "Protection and Risk"
-# Protection codes and the labels CPC picks in the Excel dropdown (same as the engine's).
-PROTECTION_LABELS = {"keep_inhouse": "Keep in-house", "keep_saudis": "Keep Saudis", "freeze": "Freeze"}
-_PROTECTION_BY_LABEL = {label.lower(): code for code, label in PROTECTION_LABELS.items()}
 _YES_VALUES = {"yes", "y", "true", "1", "x", "✓", "show"}
 _NO_VALUES = {"", "no", "n", "false", "0", "hide", "-"}
 
@@ -205,7 +182,6 @@ def build_workbook(
     _build_drivers_sheet(wb.create_sheet("Drivers"), config)
     _build_cost_assumptions_sheet(wb.create_sheet("Cost Assumptions"), config)
     _build_saudization_sheet(wb.create_sheet(SAUDIZATION_SHEET), config)
-    _build_protection_sheet(wb.create_sheet(PROTECTION_SHEET), config)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -254,8 +230,6 @@ def parse_workbook(source: bytes | io.BytesIO) -> tuple[BUConfigurationPayload, 
     # Parsed last so the Job Families sheet above is available to validate names.
     if SAUDIZATION_SHEET in wb.sheetnames:
         _parse_saudization(wb[SAUDIZATION_SHEET], config, errors)
-    if PROTECTION_SHEET in wb.sheetnames:
-        _parse_protection(wb[PROTECTION_SHEET], config, errors)
 
     return config, errors
 
@@ -312,9 +286,7 @@ def _build_readme_sheet(ws, bu_code: str, bu_name: str | None, is_empty: bool):
             "6) Cost Assumptions. Saudi pay premium + outsource cost discount.\n"
             "7) Saudization by Family. Set Show in tool = Yes for each job family that "
             "needs its own Saudization field on the Inputs screen, with its starting "
-            "minimum (e.g. 25%).\n"
-            "8) Protection and Risk. Optional per-family rules: Keep in-house, Keep Saudis or "
-            "Freeze, and a risk factor that replaces the overall one for that family.\n\n"
+            "minimum (e.g. 25%).\n\n"
             "Anything left blank falls back to the tool's defaults at engine time. The "
             "Job Families sheet includes a side reference of the canonical family names "
             "and their default outsourceability so you know which families to route your "
@@ -851,91 +823,3 @@ def _parse_saudization(ws, config: BUConfigurationPayload, errors: list[str]):
         seen[key] = rate
         entries.append({"family": canonical, "rate": rate})
     config.saudization_families = entries
-
-
-def _build_protection_sheet(ws, config: BUConfigurationPayload):
-    """Job Family | Protection | Risk Factor. Families with a rule first, then every other
-    known family with blank cells, so CPC only picks from the dropdown."""
-    ws.append(["Job Family", "Protection", "Risk Factor"])
-    _style_header_row(ws)
-    with_rules = sorted(
-        set(config.family_protection) | set(config.family_risk_factors), key=str.lower
-    )
-    listed = set()
-    for family in with_rules:
-        code = config.family_protection.get(family)
-        risk = config.family_risk_factors.get(family)
-        ws.append([family, PROTECTION_LABELS.get(code, "None") if code else "None", risk])
-        listed.add(_normalize_family_name(family))
-    for family in _known_job_families(config):
-        if _normalize_family_name(family) not in listed:
-            ws.append([family, "None", None])
-
-    last_row = ws.max_row + 50
-    for (cell,) in ws.iter_rows(min_row=2, max_row=last_row, min_col=3, max_col=3):
-        cell.number_format = "0%"
-    dropdown = DataValidation(
-        type="list", formula1='"None,Keep in-house,Keep Saudis,Freeze"', allow_blank=True
-    )
-    dropdown.error = "Choose None, Keep in-house, Keep Saudis or Freeze."
-    dropdown.errorTitle = "Protection"
-    ws.add_data_validation(dropdown)
-    dropdown.add(f"B2:B{last_row}")
-    ws.freeze_panes = "A2"
-    ws.column_dimensions["A"].width = 30
-    ws.column_dimensions["B"].width = 18
-    ws.column_dimensions["C"].width = 14
-    ws["E1"] = (
-        "Optional rules per job family. Leave a family on None and blank to follow the "
-        "scenario's settings.\n\n"
-        "Protection:\n"
-        "- Keep in-house: no outsourcing below today's in-house headcount.\n"
-        "- Keep Saudis: today's Saudis in the family stay.\n"
-        "- Freeze: the family stays exactly as it is today (in a Target plan, as far as the "
-        "target headcount allows).\n\n"
-        "Risk Factor: replaces the overall risk factor for this family, e.g. 40% for a "
-        "critical role where outsourced staff are less reliable. An outsourced worker then "
-        "counts as 60% of an in-house worker towards the family's minimum headcount.\n\n"
-        "Family names must match the Job Families sheet."
-    )
-    ws["E1"].alignment = Alignment(wrap_text=True, vertical="top")
-    ws["E1"].font = _INSTRUCTION_FONT
-    ws.merge_cells("E1:F20")
-    ws.column_dimensions["E"].width = 60
-    ws.column_dimensions["F"].width = 20
-
-
-def _parse_protection(ws, config: BUConfigurationPayload, errors: list[str]):
-    known = {_normalize_family_name(name): name for name in _known_job_families(config)}
-    for row in ws.iter_rows(min_row=2, values_only=True):
-        family = _cell_text(row[0] if len(row) > 0 else "")
-        if not family or _is_example_value(family):
-            continue
-        protection_text = _cell_text(row[1] if len(row) > 1 else "").lower()
-        risk_raw = row[2] if len(row) > 2 else None
-        has_protection = protection_text not in ("", "none", "-")
-        has_risk = not (risk_raw is None or (isinstance(risk_raw, str) and not risk_raw.strip()))
-        if not has_protection and not has_risk:
-            continue
-        canonical = known.get(_normalize_family_name(family))
-        if canonical is None:
-            errors.append(
-                f"Protection and Risk: unknown job family '{family}' (typo?). Use a name from "
-                "the Job Families sheet."
-            )
-            continue
-        if has_protection:
-            code = _PROTECTION_BY_LABEL.get(" ".join(protection_text.split()))
-            if code is None:
-                errors.append(
-                    f"Protection and Risk: '{family}' protection must be None, Keep in-house, "
-                    f"Keep Saudis or Freeze (got '{row[1]}')"
-                )
-            else:
-                config.family_protection[canonical] = code
-        if has_risk:
-            rate, problem = _parse_saudization_rate(risk_raw)
-            if problem:
-                errors.append(f"Protection and Risk: '{family}' risk factor {problem.replace('minimum', 'value')}")
-            else:
-                config.family_risk_factors[canonical] = rate

@@ -138,12 +138,12 @@ class SoftInputOverrideTests(unittest.TestCase):
     def test_saudi_cost_premium_changes_inhouse_split(self):
         from manpower_app.costs import calculate_inhouse_cost_split
 
-        # With premium = 1.10 (default): Saudi = 1.10 * non-Saudi.
+        # With premium = 1.20 (default): Saudi = 1.20 * non-Saudi.
         default_split = calculate_inhouse_cost_split(100.0, 1, 1)
         self.assertAlmostEqual(
             default_split["Fully Loaded Cost per In-house Saudi Employee"]
             / default_split["Fully Loaded Cost per In-house Non-Saudi Employee"],
-            1.10,
+            1.20,
             places=6,
         )
 
@@ -221,7 +221,8 @@ WORKBOOK = _real_payroll_path()
 class WorkbookRegressionTests(unittest.TestCase):
     def test_default_workbook_matches_pinned_savings_baseline(self):
         processed = process_workbook(str(WORKBOOK))
-        payload = run_optimization(processed, OptimizationSettings())
+        # The historical baseline, pinned at the old 10% Saudi premium so engine changes show up.
+        payload = run_optimization(processed, OptimizationSettings(saudi_cost_premium=1.10))
 
         self.assertEqual(payload["metadata"]["optimization_status"], "Optimal")
         # Pinned after cap_outsourced_at_inhouse (batch 2 / Scenario 1 fix).
@@ -1190,7 +1191,6 @@ class BUConfigurationExcelRoundTripTests(unittest.TestCase):
                 "Drivers",
                 "Cost Assumptions",
                 "Saudization by Family",
-                "Protection and Risk",
             ],
         )
 
@@ -1925,7 +1925,7 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertIn("Engineer", body["outsourceability"])
         self.assertIn("Quarries Foreman", body["max_ratios"])
 
-    def test_bu_configuration_template_returns_xlsx_with_nine_sheets(self):
+    def test_bu_configuration_template_returns_xlsx_with_eight_sheets(self):
         r = self.client.get("/bu/configuration/template?bu_code=MGIC")
         self.assertEqual(r.status_code, 200)
         self.assertIn("spreadsheetml", r.headers["content-type"])
@@ -1943,7 +1943,6 @@ class ApiSmokeTests(unittest.TestCase):
                 "Drivers",
                 "Cost Assumptions",
                 "Saudization by Family",
-                "Protection and Risk",
             },
         )
 

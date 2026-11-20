@@ -42,8 +42,8 @@ _HEADER_FONT = Font(bold=True, color="FFFFFF")
 _NOTE_FONT = Font(italic=True, color="475264")
 
 _EXTRA_COST_COMMENT = (
-    "Generic / future cost item, monthly SAR per employee. Rename it to say what it is "
-    "(e.g. 'Extra Cost - Levy 2027'); keep the words 'Extra Cost' at the start. Blank = 0. "
+    "Generic / future cost item, monthly SAR per employee. Name it 'Extra Cost', a dash, then "
+    "what the cost is: 'Extra Cost - Levy 2027', 'Extra Cost - Training'. Blank = 0. "
     "Add more columns the same way."
 )
 
@@ -91,9 +91,10 @@ def build_payroll_template() -> bytes:
         ("Generic / future cost items (orange headers)", Font(bold=True)),
         ("Each sheet has four empty columns: Extra Cost 1 to Extra Cost 4. Use them for any cost the "
          "ERP export does not have yet: a new levy, an allowance, a training budget.", _NOTE_FONT),
-        ("- Rename a column to say what it is, keeping 'Extra Cost' at the start, e.g. "
-         "'Extra Cost - Levy 2027'.", _NOTE_FONT),
-        ("- Need more? Add columns that start with 'Extra Cost'. There is no limit.", _NOTE_FONT),
+        ("- Name each column 'Extra Cost', a dash, then what the cost is: 'Extra Cost - Levy 2027', "
+         "'Extra Cost - Training', 'Extra Cost - Housing Allowance'. Any column named this way is "
+         "picked up.", _NOTE_FONT),
+        ("- Need more? Add more columns named the same way. There is no limit.", _NOTE_FONT),
         ("- Enter monthly SAR per person. Blank = 0. A negative amount (e.g. a wage subsidy) "
          "lowers the cost.", _NOTE_FONT),
         ("- Every Extra Cost column is added to the person's cost, in-house or outsourced. After "

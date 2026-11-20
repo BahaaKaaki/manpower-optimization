@@ -1,16 +1,8 @@
 import { Fragment, type ReactNode, useState } from "react";
 
-import { CostColumnsCheck, missingCostColumnCount } from "../components/CostColumnsCheck";
-import { ExtraCostSummary, extraCostSubtitle } from "../components/ExtraCostSummary";
 import { SectionHeader } from "../components/SectionHeader";
-import {
-  type CostColumnChecks,
-  type ExtraCostColumns,
-  FAMILY_PROTECTION_LABELS,
-  type FamilyRules,
-  type FamilySummary,
-  type Settings,
-} from "../types";
+import { type FamilySummary, type Settings } from "../types";
+import { DEFAULT_SAUDI_COST_PREMIUM } from "../utils/buConfig";
 import { type SaudizationField, saudizationFieldLabel } from "../utils/saudization";
 
 function ToggleSwitch({
@@ -228,7 +220,6 @@ function NumericTextInput({
 
 type AccordionId =
   | "saudization"
-  | "extra-costs"
   | "outsourced"
   | "protection"
   | "target"
@@ -245,8 +236,8 @@ function InfoIcon({ title }: { title: string }) {
   );
 }
 
-function SubsectionLabel({ children }: { children: ReactNode }) {
-  return <div className="scenario-subsection-label">{children}</div>;
+function SubsectionLabel({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={`scenario-subsection-label${className ? ` ${className}` : ""}`}>{children}</div>;
 }
 
 const MAX_RATIO_DEFAULTS: Array<{ family: string; defaultRatio: string }> = [
@@ -324,27 +315,9 @@ type ScenarioControlsProps = {
   hasTenureColumn?: boolean;
   // Families that get a "Saudization by Job Family" field, chosen in the BU configuration.
   saudizationFields?: SaudizationField[];
-  // "Extra Cost ..." columns found in the uploaded payroll.
-  extraCostColumns?: ExtraCostColumns;
-  // Standard cost columns the uploaded payroll lacks.
-  costColumns?: CostColumnChecks;
-  // Per-family protection / risk rules from the BU configuration (shown read-only).
-  familyRules?: FamilyRules;
+  // The Saudi premium set in the BU configuration (Cost Assumptions), shown as a note.
+  configuredSaudiPremium?: number | null;
 };
-
-function FamilyRuleList({ entries, empty }: { entries: Array<[string, string]>; empty: string }) {
-  if (entries.length === 0) return <p className="field-caption">{empty}</p>;
-  return (
-    <ul className="family-rule-list">
-      {entries.map(([family, value]) => (
-        <li key={family}>
-          <span>{family}</span>
-          <strong>{value}</strong>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 export function ScenarioControls({
   settings,
@@ -353,9 +326,7 @@ export function ScenarioControls({
   hasPerformanceColumn = false,
   hasTenureColumn = true,
   saudizationFields = [],
-  extraCostColumns,
-  costColumns,
-  familyRules,
+  configuredSaudiPremium = null,
 }: ScenarioControlsProps) {
   // R23: all input accordions start closed so the user can scan the categories
   // before drilling in. Target mode still auto-expands the Target panel below.
@@ -406,11 +377,12 @@ export function ScenarioControls({
     return { text: `Today ${Math.round(share * 100)}% (${saudi} of ${inhouse} in-house)`, share };
   }
   const compactSaudization = saudizationFields.length > 6;
-  const missingColumns = missingCostColumnCount(costColumns);
-  const costColumnsSubtitle = [
-    missingColumns > 0 ? `${missingColumns} cost column${missingColumns === 1 ? "" : "s"} missing` : "All cost columns found",
-    `extra items: ${extraCostSubtitle(extraCostColumns).replace(/^None in this payroll$/, "none")}`,
-  ].join(" · ");
+  // Saudi labor fully loaded cost premium as a whole percentage (1.20 -> 20).
+  const premiumPercent = Math.round(((settings.saudi_cost_premium || DEFAULT_SAUDI_COST_PREMIUM) - 1) * 100);
+  const configuredPremiumPercent =
+    configuredSaudiPremium !== null && configuredSaudiPremium !== undefined
+      ? Math.round((configuredSaudiPremium - 1) * 100)
+      : null;
 
   function setFamilySaudizationRate(family: string, value: number) {
     onUpdate("family_saudization_rates", { ...settings.family_saudization_rates, [family]: value });
@@ -502,10 +474,35 @@ export function ScenarioControls({
                     onChange={(value) => onUpdate("saudization_rate", value)}
                   />
                 </FieldStack>
+                <SubsectionLabel className="scenario-subsection-label--spaced">
+                  B. Saudi Labor Fully Loaded Cost Premium{" "}
+                  <InfoIcon title="How much more a Saudi employee costs than a non-Saudi in the same job family, fully loaded (salary, allowances, GOSI and other payroll costs). The tool splits each family's actual in-house cost with this premium, so the family's in-house total stays as in the payroll; what changes is the price of each move between Saudi and non-Saudi staff." />
+                </SubsectionLabel>
+                <FieldStack>
+                  <NumberField
+                    label="Saudi cost premium over non-Saudi"
+                    hint={
+                      configuredPremiumPercent !== null
+                        ? `BU configuration: ${configuredPremiumPercent}%. Change it here for this run.`
+                        : "Tool default: 20%. Set the BU's own value in the configuration Excel (Cost Assumptions)."
+                    }
+                    min={0}
+                    max={200}
+                    step={1}
+                    suffix="%"
+                    value={premiumPercent}
+                    onChange={(percent) => onUpdate("saudi_cost_premium", 1 + Math.max(0, Math.min(200, percent)) / 100)}
+                  />
+                </FieldStack>
+                <p className="field-caption">
+                  A Saudi employee is assumed to cost {premiumPercent}% more than a non-Saudi in the same
+                  job family. 0% = same cost. Each family's in-house total stays as in the payroll;
+                  the premium changes the cost of each Saudization step.
+                </p>
               </div>
               <div className="scenario-column">
                 <SubsectionLabel>
-                  B. Saudization by Job Family{" "}
+                  C. Saudization by Job Family{" "}
                   <InfoIcon title="Minimum share of Saudis among a family's in-house staff (outsourced workers don't count, as in Nitaqat). The families listed here are chosen in the BU configuration Excel, sheet 'Saudization by Family'." />
                 </SubsectionLabel>
                 <FieldStack>
@@ -578,19 +575,6 @@ export function ScenarioControls({
           </AccordionSection>
 
           <AccordionSection
-            id="extra-costs"
-            title="Payroll Cost Columns"
-            subtitle={costColumnsSubtitle}
-            isOpen={openSections.has("extra-costs")}
-            onToggle={toggleSection}
-          >
-            <SubsectionLabel>A. Standard cost columns</SubsectionLabel>
-            <CostColumnsCheck checks={costColumns} />
-            <SubsectionLabel>B. Extra cost items</SubsectionLabel>
-            <ExtraCostSummary columns={extraCostColumns} />
-          </AccordionSection>
-
-          <AccordionSection
             id="outsourced"
             title="Outsourced Employees"
             isOpen={openSections.has("outsourced")}
@@ -611,13 +595,6 @@ export function ScenarioControls({
                     onChange={(value) => onUpdate("risk_factor", value)}
                   />
                 </FieldStack>
-                <SubsectionLabel>Risk factor by job family</SubsectionLabel>
-                <FamilyRuleList
-                  entries={Object.entries(familyRules?.risk ?? {})
-                    .sort(([a], [b]) => a.localeCompare(b))
-                    .map(([family, rate]) => [family, `${Math.round(rate * 100)}%`])}
-                  empty="None set: every family uses the risk factor above. Set one per family in the BU configuration Excel (sheet Protection and Risk)."
-                />
               </div>
               <div className="scenario-column">
                 <SubsectionLabel>B. Enter Renegotiated Rate</SubsectionLabel>
@@ -707,13 +684,6 @@ export function ScenarioControls({
                   to enable this protection.
                 </p>
               ) : null}
-              <SubsectionLabel>Protection by job family</SubsectionLabel>
-              <FamilyRuleList
-                entries={Object.entries(familyRules?.protection ?? {})
-                  .sort(([a], [b]) => a.localeCompare(b))
-                  .map(([family, code]) => [family, FAMILY_PROTECTION_LABELS[code] ?? code])}
-                empty="None set. Keep in-house, Keep Saudis or Freeze can be set per family in the BU configuration Excel (sheet Protection and Risk)."
-              />
               {!isTargetMode ? (
                 <>
                   <ToggleField

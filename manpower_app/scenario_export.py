@@ -15,7 +15,6 @@ import pandas as pd
 
 from manpower_app.utils import safe_numeric
 
-PROTECTION_LABELS = {"keep_inhouse": "Keep in-house", "keep_saudis": "Keep Saudis", "freeze": "Freeze"}
 
 
 def _unique_names(scenarios: list[dict[str, Any]]) -> list[str]:
@@ -54,8 +53,6 @@ def _metrics(scenario: dict[str, Any]) -> dict[str, Any]:
     negotiated = settings.get("negotiated_rates")
     tenure = settings.get("protect_tenured_inhouse")
     high_performers = settings.get("protect_high_performers")
-    protection = settings.get("family_protection") or {}
-    family_risk = settings.get("family_risk_factors") or {}
     discount = settings.get("outsource_cost_discount")
     return {
         "Payroll file": scenario.get("payroll_file") or "",
@@ -78,13 +75,11 @@ def _metrics(scenario: dict[str, Any]) -> dict[str, Any]:
         ),
         "Saudization minimums by family": _family_rates(settings),
         "Risk factor": settings.get("risk_factor"),
-        "Risk factors by family": ", ".join(f"{f} {safe_numeric(r) * 100:.0f}%" for f, r in family_risk.items()) or "None",
         "Protect current Saudis": (
             _percent_of(settings.get("protect_current_saudi_percent"))
             if settings.get("protect_current_saudi_percent") is not None
             else ("Off" if settings.get("can_reduce_current_saudi") else "100%")
         ),
-        "Protection by family": ", ".join(f"{f}: {PROTECTION_LABELS.get(c, c)}" for f, c in protection.items()) or "None",
         "Tenure protection": f"{safe_numeric(settings.get('tenure_threshold_years')):g}+ years" if tenure else "Off",
         "High-performer protection": (
             f"Rating {safe_numeric(settings.get('high_performer_threshold')):g}+" if high_performers else "Off"
@@ -95,7 +90,11 @@ def _metrics(scenario: dict[str, Any]) -> dict[str, Any]:
             if negotiated
             else "Off"
         ),
-        "Saudi pay premium": settings.get("saudi_cost_premium"),
+        "Saudi labor fully loaded cost premium": (
+            _percent_of(max(0.0, safe_numeric(settings.get("saudi_cost_premium")) - 1))
+            if settings.get("saudi_cost_premium") is not None
+            else None
+        ),
         "Outsource cost discount": _percent_of(discount) if discount is not None else "Off",
     }
 

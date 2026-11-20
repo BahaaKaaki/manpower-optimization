@@ -120,10 +120,6 @@ class SupplierCostTests(unittest.TestCase):
         payload = run_optimization(self.with_terms, OptimizationSettings(risk_factor=0.25))
         risk = float(payload["data"].set_index("Job Family").loc["Skilled Labor", "Risk Factor"])
         self.assertAlmostEqual(risk, (10 * 0.2 + 10 * 0.25) / 20)
-        configured = run_optimization(
-            self.with_terms, OptimizationSettings(risk_factor=0.25, family_risk_factors={"Skilled Labor": 0.5})
-        )
-        self.assertEqual(float(configured["data"].set_index("Job Family").loc["Skilled Labor", "Risk Factor"]), 0.5)
 
     def test_supplier_headroom_per_family_and_supplier(self):
         payload = run_optimization(self.with_terms, OptimizationSettings())

@@ -58,7 +58,7 @@ MAXIMUM_RATIO_RULES = {
 # Job families whose in-house headcount is anchored to the current Head Office count.
 # For these families the LP is capped so that all Head Office staff stay in-house and only
 # the non-HQ portion can be outsourced. If the projected total drops below the HQ count,
-# the family is fully in-house. See manpower_app.optimization._max_outsourced_allowed.
+# the family is fully in-house. See manpower_app.optimization.max_outsourced_allowed.
 HQ_FIXED_INHOUSE_FAMILIES = frozenset({"Clerk", "Controller"})
 
 

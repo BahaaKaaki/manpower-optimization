@@ -264,7 +264,8 @@ export function UploadWorkspace({
           <div className="upload-template-hint">
             <span>
               Need the format? The template lists every column the tool reads, plus four{" "}
-              <strong>Extra Cost</strong> columns for new or future cost items.
+              <strong>Extra Cost</strong> columns for new or future cost items. Name each one{" "}
+              <strong>Extra Cost - </strong>what the cost is, e.g. <code>Extra Cost - Levy 2027</code>.
             </span>
             <button className="btn btn-secondary btn-sm" type="button" onClick={onDownloadTemplate}>
               <TemplateIcon /> Download payroll template

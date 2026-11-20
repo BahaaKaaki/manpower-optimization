@@ -161,12 +161,9 @@ class OptimizationSettingsRequest(BaseModel):
     # configuration Excel decides which families are listed. When present it replaces the
     # three fixed rates above. Omitted / null keeps the legacy three-field behaviour.
     family_saudization_rates: dict[str, float] | None = None
-    # Per-family rules from the BU configuration ("Protection and Risk" sheet).
-    family_protection: dict[str, Literal["keep_inhouse", "keep_saudis", "freeze"]] = Field(default_factory=dict)
-    family_risk_factors: dict[str, float] = Field(default_factory=dict)
     protect_high_performers: bool = False
     high_performer_threshold: float = Field(default=4.0, ge=1.0, le=5.0)
-    saudi_cost_premium: float = Field(default=1.10, ge=1.0, le=3.0)
+    saudi_cost_premium: float = Field(default=1.20, ge=1.0, le=3.0)
     outsource_cost_discount: float | None = Field(default=None, ge=0, le=1)
     max_ratio_overrides: dict[str, str] = Field(default_factory=dict)
     # BU configuration overrides. Empty defaults preserve historical behavior.
@@ -184,14 +181,6 @@ class OptimizationSettingsRequest(BaseModel):
     # family totals AND driver re-computation. Empty preserves legacy behavior.
     target_activity_splits: dict[str, dict[str, int]] = Field(default_factory=dict)
     custom_families: list[CustomFamilySpecRequest] = Field(default_factory=list)
-
-    @field_validator("family_risk_factors")
-    @classmethod
-    def _family_risks_in_range(cls, value: dict[str, float]) -> dict[str, float]:
-        for family, rate in value.items():
-            if not 0 <= rate <= 1:
-                raise ValueError(f"Risk factor for '{family}' must be between 0 and 1.")
-        return value
 
     @field_validator("family_saudization_rates")
     @classmethod
