@@ -176,7 +176,13 @@ def bump_inhouse_non_saudi_above_outsourced(
     return inhouse
 
 
-def calculate_inhouse_cost_split(average_cost, saudi_count, non_saudi_count, saudi_premium=DEFAULT_SAUDI_COST_PREMIUM):
+def calculate_inhouse_cost_split(
+    average_cost,
+    saudi_count,
+    non_saudi_count,
+    saudi_premium=DEFAULT_SAUDI_COST_PREMIUM,
+    minimum_premium=1.0,
+):
     """Split a blended in-house average cost into per-Saudi and per-non-Saudi costs.
 
     ``saudi_premium`` is the assumed multiplier of Saudi cost over non-Saudi cost (1.20 by
@@ -184,12 +190,15 @@ def calculate_inhouse_cost_split(average_cost, saudi_count, non_saudi_count, sau
     to model "what if Saudis cost X% more". The premium is floored at ``1.0`` so Saudis
     can never be cheaper than non-Saudis within a job family — if the inputs would
     produce that inversion, we fall back to 1.0 × non-Saudi.
+
+    ``minimum_premium`` lowers that floor. The payroll-cost switch passes 0 with the family's
+    own Saudi / non-Saudi ratio, which can be below 1 where Saudis cost less.
     """
     average_cost = safe_numeric(average_cost)
     saudi_count = safe_numeric(saudi_count)
     non_saudi_count = safe_numeric(non_saudi_count)
     premium = safe_numeric(saudi_premium) or DEFAULT_SAUDI_COST_PREMIUM
-    premium = max(1.0, premium)
+    premium = max(safe_numeric(minimum_premium), premium)
 
     if saudi_count + non_saudi_count == 0:
         non_saudi_cost = average_cost * 2 / (1 + premium)

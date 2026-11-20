@@ -135,6 +135,7 @@ const defaultSettings: Settings = {
   protect_high_performers: false,
   high_performer_threshold: 4.0,
   saudi_cost_premium: DEFAULT_SAUDI_COST_PREMIUM,
+  use_payroll_saudi_costs: false,
   outsource_cost_discount: null,
   max_ratio_overrides: {},
   optimization_mode: "current",

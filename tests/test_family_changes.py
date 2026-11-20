@@ -101,7 +101,7 @@ class CheaperOutsourcingTests(unittest.TestCase):
     def test_summary_lists_the_assumptions_used(self):
         summary = _summary(self.payload)
         self.assertEqual(summary["Saudi Labor Fully Loaded Cost Premium (%)"], "20")
-        self.assertEqual(summary["Payroll Saudi / Non-Saudi Cost Within Families (Total Paid + Unpaid)"], "1.50")
+        self.assertEqual(summary["Payroll Saudi / Non-Saudi Cost Within Families (Fully Loaded)"], "1.50")
         self.assertEqual(summary["Negotiated Rates"], "Off")
         self.assertEqual(summary["High-Performer Protection"], "Off")
         self.assertEqual(summary["Outsource Cost Discount"], "Not set")
