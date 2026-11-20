@@ -36,7 +36,6 @@ import type {
   BusyAction,
   CustomFamilySpec,
   DetailTab,
-  FamilyRules,
   OptimizationResponse,
   Settings,
   UnmappedPair,
@@ -69,17 +68,12 @@ async function mergeActiveBUConfiguration(
       ...settings,
       bu_code: activeBU,
       family_saudization_rates: familySaudizationRates,
-      family_protection: {},
-      family_risk_factors: {},
     };
   }
   return {
     ...settings,
     bu_code: activeBU,
     family_saudization_rates: familySaudizationRates,
-    family_protection: config.family_protection ?? {},
-    family_risk_factors: config.family_risk_factors ?? {},
-    saudi_cost_premium: config.saudi_cost_premium ?? settings.saudi_cost_premium,
     outsource_cost_discount:
       config.outsource_cost_discount !== undefined && config.outsource_cost_discount !== null
         ? config.outsource_cost_discount
@@ -100,7 +94,14 @@ async function mergeActiveBUConfiguration(
     driver_overrides: Record<string, { activity: string; profession: string }[]>;
   };
 }
-import { buConfigKey, ensureMgicConfiguration, hasMappings, mappingSignature } from "./utils/buConfig";
+import {
+  DEFAULT_SAUDI_COST_PREMIUM,
+  buConfigKey,
+  ensureMgicConfiguration,
+  hasMappings,
+  mappingSignature,
+  upgradeOldDefaultPremium,
+} from "./utils/buConfig";
 import { persistGet, persistSet } from "./utils/persistence";
 
 /** The settings a run used, without the BU's mapping tables (saved scenarios stay small). */
@@ -131,11 +132,9 @@ const defaultSettings: Settings = {
   protect_tenured_inhouse: false,
   tenure_threshold_years: 5,
   family_saudization_rates: defaultSaudizationRates(DEFAULT_SAUDIZATION_FIELDS),
-  family_protection: {},
-  family_risk_factors: {},
   protect_high_performers: false,
   high_performer_threshold: 4.0,
-  saudi_cost_premium: 1.1,
+  saudi_cost_premium: DEFAULT_SAUDI_COST_PREMIUM,
   outsource_cost_discount: null,
   max_ratio_overrides: {},
   optimization_mode: "current",
@@ -184,8 +183,10 @@ export default function App() {
   // Fields of the "Saudization by Job Family" block, chosen by the active BU's configuration.
   const [saudizationFields, setSaudizationFields] = useState<SaudizationField[]>(DEFAULT_SAUDIZATION_FIELDS);
   const appliedSaudizationSignature = useRef(saudizationFieldsSignature(DEFAULT_SAUDIZATION_FIELDS));
-  // Per-family protection / risk rules from the active BU's configuration (read-only here).
-  const [familyRules, setFamilyRules] = useState<FamilyRules>({ protection: {}, risk: {} });
+  // The Saudi premium the active BU's configuration starts the Inputs screen with; the screen
+  // value is reset only when this changes, so closing the panel keeps on-screen edits.
+  const appliedPremiumRef = useRef<string | null>(null);
+  const [configuredPremium, setConfiguredPremium] = useState<number | null>(null);
   // The settings the last run actually used (the BU's values included), for saved scenarios.
   const [lastRunSettings, setLastRunSettings] = useState<Settings | null>(null);
   // Which BU and mapping tables the payroll on screen was read with (null = no payroll).
@@ -254,10 +255,17 @@ export default function App() {
           // The Configuration panel seeds it too; the upload screen says what to do.
         }
       }
+      stored = await upgradeOldDefaultPremium(bu, stored);
       if (cancelled) return;
+      setConfiguredPremium(stored?.saudi_cost_premium ?? null);
       // The configuration decides which Saudization fields show. Reset their values only
       // when the list itself changed, so closing the panel doesn't wipe on-screen edits.
-      setFamilyRules({ protection: stored?.family_protection ?? {}, risk: stored?.family_risk_factors ?? {} });
+      const premium = stored?.saudi_cost_premium ?? DEFAULT_SAUDI_COST_PREMIUM;
+      const premiumKey = `${bu}:${premium}`;
+      if (premiumKey !== appliedPremiumRef.current) {
+        appliedPremiumRef.current = premiumKey;
+        setSettings((current) => ({ ...current, saudi_cost_premium: premium }));
+      }
       const fields = saudizationFieldsFromConfig(stored);
       const signature = saudizationFieldsSignature(fields);
       if (signature !== appliedSaudizationSignature.current) {
@@ -759,9 +767,7 @@ export default function App() {
               hasPerformanceColumn={uploadInfo.has_performance_column ?? false}
               hasTenureColumn={Boolean(uploadInfo.tenure_source_column)}
               saudizationFields={saudizationFields}
-              extraCostColumns={uploadInfo.extra_cost_columns}
-              costColumns={uploadInfo.cost_columns}
-              familyRules={familyRules}
+              configuredSaudiPremium={configuredPremium}
             />
           ) : null}
 

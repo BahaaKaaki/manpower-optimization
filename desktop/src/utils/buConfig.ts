@@ -2,6 +2,12 @@ import { type AssumptionDefaults, fetchAssumptionDefaults } from "../api/client"
 import type { BUConfiguration, BusinessUnitCode } from "../types";
 import { persistGet, persistSet } from "./persistence";
 
+/** Saudi labor fully loaded cost premium: a Saudi costs 20% more than a non-Saudi by default. */
+export const DEFAULT_SAUDI_COST_PREMIUM = 1.2;
+// Versions up to 0.2.0 seeded MGIC's configuration with the old default (1.10).
+const OLD_DEFAULT_SAUDI_COST_PREMIUM = 1.1;
+const PREMIUM_UPGRADE_KEY = "migrations:mgic-premium-20";
+
 /** Where a BU's configuration is kept on this computer. */
 export function buConfigKey(code: BusinessUnitCode | string): string {
   return `bu:${code}:configuration`;
@@ -26,7 +32,7 @@ export function mgicSeedConfiguration(defaults: AssumptionDefaults): BUConfigura
     outsourceability_overrides: { ...defaults.outsourceability },
     ratio_overrides: { ...defaults.max_ratios },
     driver_overrides: { ...defaults.drivers },
-    saudi_cost_premium: 1.1,
+    saudi_cost_premium: DEFAULT_SAUDI_COST_PREMIUM,
     outsource_cost_discount: null,
   };
 }
@@ -59,6 +65,23 @@ export async function ensureMgicConfiguration(): Promise<BUConfiguration> {
   const config = stored ? migrateMgicConfiguration(stored, defaults) : mgicSeedConfiguration(defaults);
   await persistSet(buConfigKey("MGIC"), config);
   return config;
+}
+
+/**
+ * MGIC's saved configuration from an earlier version still carries the old seeded premium
+ * (10%). Move it to the new default (20%) once; a value set later on purpose is left alone.
+ */
+export async function upgradeOldDefaultPremium(
+  code: BusinessUnitCode,
+  stored: BUConfiguration | null,
+): Promise<BUConfiguration | null> {
+  if (code !== "MGIC" || !stored) return stored;
+  if (await persistGet<boolean>(PREMIUM_UPGRADE_KEY, false)) return stored;
+  await persistSet(PREMIUM_UPGRADE_KEY, true);
+  if (stored.saudi_cost_premium !== OLD_DEFAULT_SAUDI_COST_PREMIUM) return stored;
+  const upgraded = { ...stored, saudi_cost_premium: DEFAULT_SAUDI_COST_PREMIUM };
+  await persistSet(buConfigKey(code), upgraded);
+  return upgraded;
 }
 
 /** What decides how a payroll is read: the BU and its three mapping tables. */

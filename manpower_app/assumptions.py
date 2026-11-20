@@ -79,7 +79,7 @@ def _special_profession_section() -> list[dict[str, Any]]:
                 "planned total drops below the current HQ count, all workers stay in-house."
             ),
             "applies_to_categories": ["Partially Outsourceable"],
-            "implemented_in": "manpower_app/optimization.py:_max_outsourced_allowed",
+            "implemented_in": "manpower_app/optimization.py:max_outsourced_allowed",
         },
         {
             "families": ["Engineer", "Administration", "Management", "Executive Management"],
@@ -176,7 +176,7 @@ def _cost_assumptions_section() -> list[dict[str, Any]]:
         },
         {
             "name": "Saudi cost premium",
-            "value": "Saudi cost = 1.10 × non-Saudi cost (default; user-overridable)",
+            "value": "Saudi cost = 1.20 × non-Saudi cost (default; set on the Inputs screen)",
             "description": (
                 "The fully-loaded cost split assumes Saudis cost 10% more than non-Saudis "
                 "in-house when computing per-employee averages from blended workbook data. "

@@ -34,8 +34,9 @@ export function ExtraCostSummary({ columns }: { columns?: ExtraCostColumns }) {
     return (
       <p className="field-caption">
         No extra cost columns in this payroll. To add a new cost (a levy, an allowance, a training
-        budget), add a column whose name starts with <code>Extra Cost</code> to the Inhouse or
-        Subcontractor sheet and enter the monthly SAR per person. The payroll template has four ready.
+        budget), add a column to the Inhouse or Subcontractor sheet named <code>Extra Cost</code>, a
+        dash, then what the cost is, e.g. <code>Extra Cost - Levy 2027</code>, and enter the monthly
+        SAR per person. The payroll template has four ready.
       </p>
     );
   }

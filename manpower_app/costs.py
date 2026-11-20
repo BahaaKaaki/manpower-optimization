@@ -130,7 +130,7 @@ def calculate_inhouse_fully_loaded_employee_cost(row, extra_cost_columns: Sequen
     return cost
 
 
-DEFAULT_SAUDI_COST_PREMIUM = 1.10
+DEFAULT_SAUDI_COST_PREMIUM = 1.20
 
 
 def cap_outsourced_at_inhouse(outsourced_unit_cost, inhouse_non_saudi_unit_cost):
@@ -179,8 +179,8 @@ def bump_inhouse_non_saudi_above_outsourced(
 def calculate_inhouse_cost_split(average_cost, saudi_count, non_saudi_count, saudi_premium=DEFAULT_SAUDI_COST_PREMIUM):
     """Split a blended in-house average cost into per-Saudi and per-non-Saudi costs.
 
-    ``saudi_premium`` is the assumed multiplier of Saudi cost over non-Saudi cost (1.10 by
-    default — Saudis cost 10% more). The user can override it via the soft-input settings
+    ``saudi_premium`` is the assumed multiplier of Saudi cost over non-Saudi cost (1.20 by
+    default — Saudis cost 20% more). The user can override it via the soft-input settings
     to model "what if Saudis cost X% more". The premium is floored at ``1.0`` so Saudis
     can never be cheaper than non-Saudis within a job family — if the inputs would
     produce that inversion, we fall back to 1.0 × non-Saudi.

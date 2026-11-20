@@ -34,8 +34,8 @@ from manpower_app.optimization import (
     IN_HOUSE_NON_SAUDI_COLUMN,
     IN_HOUSE_SAUDI_COLUMN,
     OUTSOURCED_COLUMN,
-    PROTECTION_LABELS,
     explain_infeasibility,
+    max_outsourced_allowed,
     solve_optimization,
 )
 from manpower_app.payroll_schema import check_cost_columns
@@ -134,11 +134,6 @@ class OptimizationSettings:
     # the Inputs screen. When set, it REPLACES the three fixed rates above; None keeps the
     # legacy behaviour (Engineer / Representative / Management from the fields above).
     family_saudization_rates: dict[str, float] | None = None
-    # Per-family rules from the BU configuration ("Protection and Risk" sheet):
-    # family_protection = {job family: "keep_inhouse" | "keep_saudis" | "freeze"}, and
-    # family_risk_factors = {job family: 0-1}, which replaces risk_factor for that family.
-    family_protection: dict[str, str] = field(default_factory=dict)
-    family_risk_factors: dict[str, float] = field(default_factory=dict)
     # NOTE: there is intentionally no Executive Management rate. Per consultant
     # feedback (R6) the dedicated input was removed; the Executive Management job
     # family now simply follows the global Saudization rate like any other family
@@ -150,7 +145,7 @@ class OptimizationSettings:
     protect_high_performers: bool = False
     high_performer_threshold: float = 4.0
     # Soft-input overrides for normally-hardcoded assumptions. Defaults preserve historical behavior.
-    saudi_cost_premium: float = 1.10
+    saudi_cost_premium: float = DEFAULT_SAUDI_COST_PREMIUM
     outsource_cost_discount: float | None = None
     max_ratio_overrides: dict[str, str] = field(default_factory=dict)
     # Batch-2 per-BU configuration overrides. Empty defaults preserve historical behavior.
@@ -1063,18 +1058,11 @@ def prepare_model_data(
     )
     effective_max_ratios = get_maximum_ratio_rules(settings.max_ratio_overrides)
     data["Maximum Ratio"] = data["Job Family"].map(effective_max_ratios).fillna("N/A")
-    # Risk factor per family: the BU configuration can set one for a family; others use the
-    # scenario's overall risk factor.
-    risk_by_family = {
-        normalize_lookup_text(family): max(0.0, min(1.0, safe_numeric(rate)))
-        for family, rate in (settings.family_risk_factors or {}).items()
-    }
+    # Risk factor per family: the scenario's overall risk factor, or the Suppliers sheet's
+    # risks where the payroll has them.
     overall_risk = safe_numeric(settings.risk_factor)
 
     def family_risk(row) -> float:
-        configured = risk_by_family.get(normalize_lookup_text(row["Job Family"]))
-        if configured is not None:
-            return configured
         # Suppliers sheet risks, weighted by this family's outsourced workers; workers whose
         # supplier has no risk use the overall risk factor.
         workers_with_risk = int(safe_numeric(row.get("Supplier Risk Workers", 0)))
@@ -1085,14 +1073,6 @@ def prepare_model_data(
         return overall_risk
 
     data["Risk Factor"] = data.apply(family_risk, axis=1) if not data.empty else overall_risk
-    protection_by_family = {
-        normalize_lookup_text(family): str(code)
-        for family, code in (settings.family_protection or {}).items()
-        if str(code) in PROTECTION_LABELS
-    }
-    data["Family Protection"] = data["Job Family"].map(
-        lambda family: protection_by_family.get(normalize_lookup_text(family), "")
-    ) if not data.empty else ""
     data = data.drop(columns=["Target Outsourced"], errors="ignore")
 
     # Build a lookup of user-defined families so per-family overrides apply during the
@@ -1198,7 +1178,7 @@ def prepare_model_data(
         axis=1,
     )
     # Soft-input override: re-split the in-house average cost into Saudi vs. non-Saudi using the
-    # user-supplied premium. Default 1.10 reproduces historical behavior; the user can change it
+    # user-supplied premium (default 1.20, set on the Inputs screen); the user can change it
     # to model "what if Saudis cost X% more / less" without re-uploading the workbook.
     data[
         ["Fully Loaded Cost per In-house Non-Saudi Employee", "Fully Loaded Cost per In-house Saudi Employee"]
@@ -1464,10 +1444,8 @@ FAMILY_CHANGE_COLUMNS = (
     "Current Monthly Cost (SAR)",
     "Recommended Monthly Cost (SAR)",
     "Monthly Saving (SAR)",
-    "Outsourcing Costs More Than In-house",
-    "Extra Cost at Payroll Prices (SAR)",
     "Payroll Saudi / Non-Saudi Cost",
-    "Saudi Pay Premium Used",
+    "Saudi Labor Fully Loaded Cost Premium Used (%)",
     "Cost Notes",
 )
 
@@ -1475,11 +1453,6 @@ FAMILY_CHANGE_COLUMNS = (
 def family_changes_frame(data: pd.DataFrame, results_df: pd.DataFrame, settings: OptimizationSettings) -> pd.DataFrame:
     """Per job family: today's mix against the recommendation, the monthly cost of each in the
     model and the saving, largest saving first.
-
-    "Outsourcing Costs More Than In-house" marks outsourceable families whose suppliers cost
-    more than in-house non-Saudi staff at payroll prices. The model deliberately treats
-    outsourcing as no dearer there (so the outsourceability rules decide), which means a move to
-    outsourcing shows no saving in the model but adds "Extra Cost at Payroll Prices".
 
     "Payroll Saudi / Non-Saudi Cost" is the payroll's own ratio (Total Paid + Total Unpaid) for
     families with both; the model splits in-house cost with the Saudi pay premium instead."""
@@ -1498,17 +1471,6 @@ def family_changes_frame(data: pd.DataFrame, results_df: pd.DataFrame, settings:
         current_non_saudi = int(safe_numeric(row.get("Current In-House Non-Saudi Count")))
         current_outsourced = int(safe_numeric(row.get("Current Outsourced Count")))
         recommended_outsourced = int(safe_numeric(plan.get("Outsourced Labor")))
-        outsourceable = row.get("Outsourceability Type") in _OUTSOURCEABLE_TYPES
-        inhouse_non_saudi = safe_numeric(row.get("In-house Non-Saudi Cost"))
-        outsourced_payroll = safe_numeric(row.get("Outsourced Cost"))
-        dearer = bool(
-            outsourceable
-            and settings.outsource_cost_discount is None
-            and not settings.negotiated_rates
-            and inhouse_non_saudi > 0
-            and outsourced_payroll > inhouse_non_saudi
-        )
-        extra_moves = max(0, recommended_outsourced - current_outsourced)
         saudi_avg = safe_numeric(row.get("Avg Cost Saudi Inhouse"))
         non_saudi_avg = safe_numeric(row.get("Avg Cost Non-Saudi Inhouse"))
         ratio = (
@@ -1533,12 +1495,8 @@ def family_changes_frame(data: pd.DataFrame, results_df: pd.DataFrame, settings:
             "Recommended Outsourced": recommended_outsourced,
             "Change in Outsourced": recommended_outsourced - current_outsourced,
             "Recommended Monthly Cost (SAR)": round(safe_numeric(plan.get("Total Cost (SAR)")), 2),
-            "Outsourcing Costs More Than In-house": "Yes" if dearer else "No",
-            "Extra Cost at Payroll Prices (SAR)": (
-                round((outsourced_payroll - inhouse_non_saudi) * extra_moves, 2) if dearer else 0.0
-            ),
             "Payroll Saudi / Non-Saudi Cost": ratio,
-            "Saudi Pay Premium Used": round(premium, 2),
+            "Saudi Labor Fully Loaded Cost Premium Used (%)": round((premium - 1) * 100, 1),
             "Cost Notes": "; ".join(notes),
         }
         if not is_target:
@@ -1578,16 +1536,7 @@ def run_optimization(processed: ProcessedWorkbook, settings: OptimizationSetting
     )
     audit_df = build_optimization_audit(data, metadata, settings)
     family_changes = family_changes_frame(data, optimized_results["results_df"], settings)
-    dearer = (
-        family_changes[family_changes["Outsourcing Costs More Than In-house"] == "Yes"]
-        if not family_changes.empty
-        else family_changes
-    )
     metadata["payroll_saudi_cost_ratio"] = _within_family_saudi_cost_ratio(family_changes)
-    metadata["dearer_outsourcing_families"] = [str(family) for family in dearer.get("Job Family", [])]
-    metadata["extra_cost_at_payroll_prices"] = (
-        safe_numeric(dearer["Extra Cost at Payroll Prices (SAR)"].sum()) if not dearer.empty else 0.0
-    )
     summary_data = build_summary_data(optimized_results, metadata, settings)
     # Client-facing export: just the Optimization Results + Summary sheets.
     # The Model Processing and Optimization Audit sheets are debug artifacts
@@ -1610,6 +1559,12 @@ def run_optimization(processed: ProcessedWorkbook, settings: OptimizationSetting
         "supplier_headroom": supplier_headroom,
         "family_changes": family_changes,
     }
+
+
+def _premium_percent(settings: OptimizationSettings) -> float:
+    """The Saudi labor fully loaded cost premium as a percentage (1.20 -> 20)."""
+    premium = safe_numeric(settings.saudi_cost_premium) or DEFAULT_SAUDI_COST_PREMIUM
+    return max(0.0, premium - 1.0) * 100
 
 
 def _saudi_protection_label(settings: OptimizationSettings) -> str:
@@ -1678,7 +1633,7 @@ def build_summary_data(
             if settings.negotiated_rates
             else "Off",
         ),
-        ("Saudi Pay Premium", f"{safe_numeric(settings.saudi_cost_premium) or DEFAULT_SAUDI_COST_PREMIUM:.2f}"),
+        ("Saudi Labor Fully Loaded Cost Premium (%)", f"{_premium_percent(settings):.0f}"),
     ]
     payroll_ratio = metadata.get("payroll_saudi_cost_ratio")
     if payroll_ratio:
@@ -1687,27 +1642,12 @@ def build_summary_data(
         "Outsource Cost Discount",
         f"{safe_numeric(settings.outsource_cost_discount):.0%}" if settings.outsource_cost_discount is not None else "Not set",
     ))
-    dearer_families = metadata.get("dearer_outsourcing_families") or []
-    if dearer_families:
-        rows.append(("Families Where Outsourcing Costs More Than In-house", ", ".join(dearer_families)))
-        rows.append((
-            "Extra Cost of Their Recommended Moves at Payroll Prices (SAR / Month)",
-            f"{safe_numeric(metadata.get('extra_cost_at_payroll_prices')):,.0f}",
-        ))
     summary_data = {"Metric": [metric for metric, _ in rows], "Value": [value for _, value in rows]}
     # Per-family Saudization minimums that were active (0% = no family rule, so not listed).
     for family, rate in family_saudization_rates_by_name(settings).items():
         if rate > 0:
             summary_data["Metric"].append(f"Saudization Required - {family} (%)")
             summary_data["Value"].append(f"{rate * 100:.2f}")
-    # Per-family rules from the BU configuration.
-    for family, code in sorted((settings.family_protection or {}).items()):
-        if code in PROTECTION_LABELS:
-            summary_data["Metric"].append(f"Protection - {family}")
-            summary_data["Value"].append(PROTECTION_LABELS[code])
-    for family, rate in sorted((settings.family_risk_factors or {}).items()):
-        summary_data["Metric"].append(f"Risk Factor - {family}")
-        summary_data["Value"].append(f"{safe_numeric(rate):.2f}")
     # Standard cost columns the payroll lacked (they counted as 0).
     missing_columns = metadata.get("missing_cost_columns") or {}
     for sheet, label in (("inhouse", "In-house"), ("subcontractor", "Outsourced")):
@@ -1752,8 +1692,10 @@ def build_optimization_audit(
         profession_required = (
             safe_numeric(profession_rate) * inhouse if profession_rate is not None else pd.NA
         )
-        is_partially_outsourceable = row.get("Outsourceability Type") == "Partially Outsourceable"
         outsourced_v1_cap = int(safe_numeric(row.get("Outsourced v1")))
+        # The same cap the solver uses: Outsourced v1 for partially outsourceable families, the
+        # head-office in-house count for Clerk / Controller, 0 for families kept in-house.
+        outsource_cap = max_outsourced_allowed(row)
         outsourced_cost_basis = safe_numeric(
             row.get(
                 OUTSOURCED_UNIT_COST_BASIS_COLUMN,
@@ -1771,13 +1713,13 @@ def build_optimization_audit(
             "Final Non-Saudi": non_saudi,
             "Minimum Count": minimum,
             "Risk Factor": risk_factor,
-            "Family Protection": PROTECTION_LABELS.get(str(row.get("Family Protection") or ""), "None"),
             "Risk Formula": metadata.get("risk_formula", "O * (1 - R) + I >= M"),
             "Risk-Adjusted Effective Count": effective_count,
             "Risk-Adjusted Minimum Met": effective_count + 1e-9 >= minimum,
             "Strict In-House Minimum Met": inhouse >= minimum,
             "Outsourced v1 Cap": outsourced_v1_cap,
-            "Outsource Cap Met": outsourced <= outsourced_v1_cap if is_partially_outsourceable else True,
+            "Outsource Cap": outsource_cap,
+            "Outsource Cap Met": outsourced <= outsource_cap,
             "Current Saudi Floor": current_saudi,
             "Saudi Floor Met": saudi >= current_saudi if not settings.can_reduce_current_saudi else True,
             "Tenured Saudi Floor": tenured_saudi if settings.protect_tenured_inhouse else 0,

@@ -57,25 +57,27 @@ def _summary(payload) -> dict:
 
 
 class DearerOutsourcingTests(unittest.TestCase):
+    """The model still treats outsourcing as no dearer in outsourceable families (the
+    consultants' rule), but the export no longer flags those moves: the flag compared suppliers
+    with the premium-split in-house cost, not the payroll's own non-Saudi cost."""
+
     @classmethod
     def setUpClass(cls):
         processed = process_workbook(io.BytesIO(_dearer_suppliers()))
         cls.payload = run_optimization(processed, OptimizationSettings(enforce_saudization=False))
         cls.family = cls.payload["family_changes"].set_index("Job Family").loc["Skilled Labor"]
 
-    def test_the_move_is_flagged_with_its_cost_at_payroll_prices(self):
+    def test_the_rule_still_moves_staff_to_outsourcing(self):
         family = self.family
-        self.assertEqual(family["Outsourcing Costs More Than In-house"], "Yes")
-        # The model treats outsourcing as no dearer and moves all 40 in-house staff ...
         self.assertEqual((int(family["Change in Outsourced"]), int(family["Recommended Outsourced"])), (40, 60))
-        # ... which shows no saving in the model but costs (5,050 - 3,000) x 40 more at payroll prices.
         self.assertAlmostEqual(float(family["Monthly Saving (SAR)"]), 0, delta=1)
-        self.assertAlmostEqual(float(family["Extra Cost at Payroll Prices (SAR)"]), 2050 * 40, delta=1)
 
-    def test_summary_names_the_family_and_the_extra_cost(self):
+    def test_no_dearer_flag_in_the_export(self):
+        self.assertNotIn("Outsourcing Costs More Than In-house", self.payload["family_changes"].columns)
+        self.assertNotIn("Extra Cost at Payroll Prices (SAR)", self.payload["family_changes"].columns)
         summary = _summary(self.payload)
-        self.assertEqual(summary["Families Where Outsourcing Costs More Than In-house"], "Skilled Labor")
-        self.assertEqual(summary["Extra Cost of Their Recommended Moves at Payroll Prices (SAR / Month)"], "82,000")
+        self.assertNotIn("Families Where Outsourcing Costs More Than In-house", summary)
+        self.assertNotIn("dearer_outsourcing_families", self.payload["metadata"])
         self.assertIn("Family Changes", openpyxl.load_workbook(io.BytesIO(self.payload["export_bytes"])).sheetnames)
 
 
@@ -86,8 +88,6 @@ class CheaperOutsourcingTests(unittest.TestCase):
 
     def test_family_row_compares_today_with_the_recommendation(self):
         family = self.payload["family_changes"].set_index("Job Family").loc["Skilled Labor"]
-        self.assertEqual(family["Outsourcing Costs More Than In-house"], "No")
-        self.assertEqual(float(family["Extra Cost at Payroll Prices (SAR)"]), 0)
         self.assertEqual((int(family["Current Saudi"]), int(family["Current Non-Saudi"]), int(family["Current Outsourced"])), (10, 30, 20))
         self.assertGreater(float(family["Monthly Saving (SAR)"]), 0)
         self.assertAlmostEqual(
@@ -96,11 +96,11 @@ class CheaperOutsourcingTests(unittest.TestCase):
             delta=0.01,
         )
         self.assertEqual(float(family["Payroll Saudi / Non-Saudi Cost"]), 1.5)
-        self.assertEqual(float(family["Saudi Pay Premium Used"]), 1.1)
+        self.assertEqual(float(family["Saudi Labor Fully Loaded Cost Premium Used (%)"]), 20.0)
 
     def test_summary_lists_the_assumptions_used(self):
         summary = _summary(self.payload)
-        self.assertEqual(summary["Saudi Pay Premium"], "1.10")
+        self.assertEqual(summary["Saudi Labor Fully Loaded Cost Premium (%)"], "20")
         self.assertEqual(summary["Payroll Saudi / Non-Saudi Cost Within Families (Total Paid + Unpaid)"], "1.50")
         self.assertEqual(summary["Negotiated Rates"], "Off")
         self.assertEqual(summary["High-Performer Protection"], "Off")

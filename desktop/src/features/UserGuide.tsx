@@ -130,21 +130,22 @@ export function UserGuide({ open, onClose }: Props) {
               <dd>A per-family rule: <em>Fully Outsourceable</em>, <em>Partially Outsourceable</em>,
                 or <em>Not Outsourceable</em>. Set in the BU's Job Families sheet.</dd>
 
-              <dt>Extra cost columns</dt>
-              <dd>Any payroll column whose name starts with <strong>Extra Cost</strong> (e.g.
-                "Extra Cost - Levy 2027") is added to that person's monthly cost, in-house or
-                outsourced. Use them for new or future cost items; the template has four ready and
-                you can add more. The Inputs screen lists what was picked up.</dd>
+              <dt>Saudi Labor Fully Loaded Cost Premium</dt>
+              <dd>How much more a Saudi employee costs than a non-Saudi in the same job family
+                (default 20%). The tool splits each family's actual in-house cost with it, so each
+                family's in-house total stays as in the payroll and the cost of each Saudization
+                step changes. The BU configuration Excel (Cost Assumptions) sets the starting value;
+                change it on the Inputs screen under Saudization for a single run.</dd>
 
-              <dt>Protection and risk by family</dt>
-              <dd>Optional per-family rules in the BU configuration Excel (sheet Protection and
-                Risk): <em>Keep in-house</em> (no outsourcing below today's in-house headcount),
-                <em> Keep Saudis</em> (today's Saudis stay), <em>Freeze</em> (the family stays as it
-                is), and a risk factor that replaces the overall one for that family.</dd>
+              <dt>Extra cost columns</dt>
+              <dd>Name a payroll column <strong>Extra Cost</strong>, a dash, then what the cost is
+                (e.g. "Extra Cost - Levy 2027") and it is added to that person's monthly cost,
+                in-house or outsourced. Use them for new or future cost items; the template has four
+                ready and you can add more. The Upload screen lists what was picked up.</dd>
 
               <dt>BU configuration</dt>
               <dd>Each BU's own Excel: how payroll professions and locations map to job families,
-                plus ratios, cost assumptions, Saudization by family and protection. MGIC comes
+                plus ratios, cost assumptions and Saudization by family. MGIC comes
                 with the tool's built-in configuration; another BU's payroll can be uploaded once
                 its configuration Excel has been uploaded.</dd>
             </dl>

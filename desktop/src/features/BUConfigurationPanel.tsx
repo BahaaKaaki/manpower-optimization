@@ -6,7 +6,7 @@ import {
   importBUConfiguration,
   type AssumptionDefaults,
 } from "../api/client";
-import { type BUConfiguration, type BusinessUnitCode, FAMILY_PROTECTION_LABELS } from "../types";
+import { type BUConfiguration, type BusinessUnitCode } from "../types";
 import { migrateMgicConfiguration, mgicSeedConfiguration } from "../utils/buConfig";
 import { persistGet, persistSet } from "../utils/persistence";
 import { saudizationFieldLabel, saudizationFieldsFromConfig } from "../utils/saudization";
@@ -217,11 +217,6 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
   // configuration has no "Saudization by Family" sheet.
   const saudizationIsConfigured = Array.isArray(config.saudization_families);
   const saudizationRows = hasSavedConfig ? saudizationFieldsFromConfig(config) : [];
-  const familyRuleRows = hasSavedConfig
-    ? Array.from(
-        new Set([...Object.keys(config.family_protection ?? {}), ...Object.keys(config.family_risk_factors ?? {})]),
-      ).sort((a, b) => a.localeCompare(b))
-    : [];
 
   return (
     <div className="bu-config-panel">
@@ -458,11 +453,6 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
               Saudization by Family
               <span className="bu-config-toc-count">{saudizationRows.length}</span>
             </a>
-            <a href="#bu-config-protection" className="bu-config-toc-chip">
-              <span className="bu-config-toc-num">8</span>
-              Protection and Risk
-              <span className="bu-config-toc-count">{familyRuleRows.length}</span>
-            </a>
           </nav>
 
           <section className="bu-config-section" id="bu-config-profession">
@@ -653,11 +643,11 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
               </thead>
               <tbody>
                 <tr>
-                  <td>Saudi pay premium</td>
+                  <td>Saudi Labor Fully Loaded Cost Premium</td>
                   <td className="bu-config-active">
                     {config.saudi_cost_premium != null
-                      ? `${config.saudi_cost_premium}× non-Saudi`
-                      : "Not set (uses tool default 1.10)"}
+                      ? `${Math.round((config.saudi_cost_premium - 1) * 100)}% more than non-Saudi`
+                      : "Not set (tool default 20%)"}
                   </td>
                 </tr>
                 <tr>
@@ -713,51 +703,6 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
             </table>
           </section>
 
-          <section className="bu-config-section" id="bu-config-protection">
-            <h3>
-              <span className="bu-config-section-num">8</span>
-              Protection and Risk by Job Family
-              <span className="bu-config-section-count">
-                {familyRuleRows.length} famil{familyRuleRows.length === 1 ? "y" : "ies"} with a rule
-              </span>
-            </h3>
-            <p className="bu-config-hint">
-              Optional rules from the Excel's "Protection and Risk" sheet. Families not listed follow
-              the scenario's protection and risk settings.
-            </p>
-            <table className="bu-config-table">
-              <thead>
-                <tr>
-                  <th>Job family</th>
-                  <th>Protection</th>
-                  <th>Risk factor</th>
-                </tr>
-              </thead>
-              <tbody>
-                {familyRuleRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} className="bu-config-empty-row">
-                      No per-family rules.
-                    </td>
-                  </tr>
-                ) : (
-                  familyRuleRows.map((family) => {
-                    const code = config.family_protection?.[family];
-                    const risk = config.family_risk_factors?.[family];
-                    return (
-                      <tr key={family}>
-                        <td>{family}</td>
-                        <td className="bu-config-active">{code ? FAMILY_PROTECTION_LABELS[code] : "None"}</td>
-                        <td className="bu-config-active">
-                          {risk !== undefined ? `${Math.round(risk * 100)}%` : "Scenario setting"}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </section>
 
         </>
       )}

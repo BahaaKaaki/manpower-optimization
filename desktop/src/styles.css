@@ -1708,6 +1708,10 @@ button, input, select {
   border-bottom: 1px solid var(--border-light);
 }
 
+.scenario-subsection-label--spaced {
+  margin-top: 24px;
+}
+
 .control-info-icon {
   display: inline-flex;
   align-items: center;

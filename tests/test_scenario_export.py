@@ -36,9 +36,7 @@ def _scenario(name: str, *, optimized: float, current: float | None, saudi_rate:
             "negotiated_rates": True,
             "negotiated_insurance_cost": 60,
             "negotiated_service_margin": 300,
-            "family_protection": {"Skilled Labor": "freeze"},
-            "family_risk_factors": {"Quarries Foreman": 0.4},
-            "saudi_cost_premium": 1.1,
+            "saudi_cost_premium": 1.2,
             "outsource_cost_discount": None,
         },
         "results": [
@@ -59,8 +57,8 @@ class ScenarioExportTests(unittest.TestCase):
         self.assertEqual(frame.loc["Savings rate (%)", "Today's rules (2)"], 5.0)
         self.assertEqual(frame.loc["Overall Saudization rate required", "Today's rules (2)"], "40%")
         self.assertEqual(frame.loc["Saudization minimums by family", "Today's rules"], "Engineer 25%")
-        self.assertEqual(frame.loc["Protection by family", "Today's rules"], "Skilled Labor: Freeze")
-        self.assertEqual(frame.loc["Risk factors by family", "Today's rules"], "Quarries Foreman 40%")
+        self.assertEqual(frame.loc["Saudi labor fully loaded cost premium", "Today's rules"], "20%")
+        self.assertNotIn("Protection by family", frame.index)
         self.assertIn("Insurance 60", frame.loc["Negotiated rates", "Today's rules"])
 
     def test_target_plans_have_no_savings_rows(self):

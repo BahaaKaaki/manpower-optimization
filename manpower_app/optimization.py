@@ -46,7 +46,7 @@ def _risk_factor(row):
     return max(0.0, min(1.0, risk_factor))
 
 
-def _max_outsourced_allowed(row):
+def max_outsourced_allowed(row):
     total_headcount = int(safe_numeric(row.get("Current Headcount")))
     outsourceability_type = row.get("Outsourceability Type")
     job_family = row.get("Job Family")
@@ -118,7 +118,7 @@ def _clamp_results_to_valid_ranges(data):
     def enforce(row):
         total_headcount = int(safe_numeric(row.get("Current Headcount")))
         saudi = min(total_headcount, max(0, int(safe_numeric(row.get(IN_HOUSE_SAUDI_COLUMN)))))
-        max_outsourced = min(_max_outsourced_allowed(row), max(0, total_headcount - saudi))
+        max_outsourced = min(max_outsourced_allowed(row), max(0, total_headcount - saudi))
         outsourced = min(max_outsourced, max(0, int(safe_numeric(row.get(OUTSOURCED_COLUMN)))))
         non_saudi = max(0, total_headcount - saudi - outsourced)
         return outsourced, non_saudi, saudi
@@ -181,39 +181,6 @@ def _strict_zero_saudi(
     )
 
 
-# Per-family protection codes (set in the BU configuration's "Protection and Risk" sheet).
-PROTECTION_KEEP_INHOUSE = "keep_inhouse"
-PROTECTION_KEEP_SAUDIS = "keep_saudis"
-PROTECTION_FREEZE = "freeze"
-PROTECTION_LABELS = {
-    PROTECTION_KEEP_INHOUSE: "Keep in-house",
-    PROTECTION_KEEP_SAUDIS: "Keep Saudis",
-    PROTECTION_FREEZE: "Freeze",
-}
-
-
-def _apply_family_protection(row, total_headcount, saudi_lb, non_saudi_lb, max_outsourced):
-    """Tighten one family's bounds by its protection rule (row "Family Protection"):
-
-    * Keep in-house: no outsourcing below today's in-house headcount.
-    * Keep Saudis: today's Saudis stay (the family-level version of "protect current Saudis").
-    * Freeze: today's mix stays as it is (in Target mode: as far as the target headcount allows).
-    Everything stays within the family's (target) headcount."""
-    protection = str(row.get("Family Protection") or "")
-    if protection not in PROTECTION_LABELS:
-        return saudi_lb, non_saudi_lb, max_outsourced
-    current_saudi = int(safe_numeric(row.get("Current Total In-house Saudi")))
-    current_non_saudi = int(safe_numeric(row.get("Current In-House Non-Saudi Count")))
-    if protection in (PROTECTION_KEEP_SAUDIS, PROTECTION_FREEZE):
-        saudi_lb = max(saudi_lb, min(total_headcount, current_saudi))
-    if protection == PROTECTION_FREEZE:
-        non_saudi_lb = max(non_saudi_lb, min(max(0, total_headcount - saudi_lb), current_non_saudi))
-    if protection in (PROTECTION_KEEP_INHOUSE, PROTECTION_FREEZE):
-        kept_inhouse = min(total_headcount, current_saudi + current_non_saudi)
-        max_outsourced = min(max_outsourced, max(0, total_headcount - kept_inhouse))
-    return saudi_lb, non_saudi_lb, max_outsourced
-
-
 def family_bounds(
     data,
     *,
@@ -262,7 +229,7 @@ def family_bounds(
             saudi_lb = 0
             saudi_ub = 0
         else:
-            max_outsourced = _max_outsourced_allowed(row)
+            max_outsourced = max_outsourced_allowed(row)
             saudi_lb = _saudi_lower_bound(
                 row,
                 can_reduce_current_saudi=can_reduce_current_saudi,
@@ -283,9 +250,6 @@ def family_bounds(
             # input — would otherwise produce an infeasible LP).
             saudi_lb = min(total_headcount, saudi_lb)
             non_saudi_lb = min(total_headcount, non_saudi_lb)
-            saudi_lb, non_saudi_lb, max_outsourced = _apply_family_protection(
-                row, total_headcount, saudi_lb, non_saudi_lb, max_outsourced
-            )
             non_saudi_ub = None
             # Strict-zero override: force Saudi count to 0 when the user set
             # Saudization = 0 with protection off, EXCEPT for families with an
