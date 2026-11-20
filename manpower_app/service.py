@@ -146,6 +146,10 @@ class OptimizationSettings:
     high_performer_threshold: float = 4.0
     # Soft-input overrides for normally-hardcoded assumptions. Defaults preserve historical behavior.
     saudi_cost_premium: float = DEFAULT_SAUDI_COST_PREMIUM
+    # Switch on the Inputs screen: use each family's own payroll Saudi / non-Saudi cost ratio
+    # (fully loaded) instead of the one premium. Families without both Saudis and non-Saudis
+    # in-house keep the premium.
+    use_payroll_saudi_costs: bool = False
     outsource_cost_discount: float | None = None
     max_ratio_overrides: dict[str, str] = field(default_factory=dict)
     # Batch-2 per-BU configuration overrides. Empty defaults preserve historical behavior.
@@ -649,11 +653,19 @@ def process_workbook(
     inhouse_df["Tenure Source Column"] = tenure_source_column if tenure_source_column else ""
     inhouse_df["Tenure Source Mode"] = tenure_source_mode if tenure_source_mode else ""
 
+    # Fully loaded cost split by nationality, for the payroll-cost switch and the Family
+    # Changes ratio (the same basis the model's in-house cost uses).
+    inhouse_df["Fully_Loaded_Saudi_Cost"] = inhouse_df["Fully_Loaded_Inhouse_Cost_Per_Employee"] * inhouse_df["Is_Saudi"]
+    inhouse_df["Fully_Loaded_Non_Saudi_Cost"] = (
+        inhouse_df["Fully_Loaded_Inhouse_Cost_Per_Employee"] * (1 - inhouse_df["Is_Saudi"])
+    )
     inhouse_summary = inhouse_df.groupby("Job_Family").agg({
         "No": "count",
         "Is_Saudi": "sum",
         "Cost_Per_Employee": "sum",
         "Fully_Loaded_Inhouse_Cost_Per_Employee": "sum",
+        "Fully_Loaded_Saudi_Cost": "sum",
+        "Fully_Loaded_Non_Saudi_Cost": "sum",
         "Saudi_Cost_Per_Employee": "sum",
         "Non_Saudi_Cost_Per_Employee": "sum",
     }).rename(columns={"No": "Total_Inhouse", "Is_Saudi": "Saudi_Inhouse"})
@@ -678,6 +690,16 @@ def process_workbook(
     )
     inhouse_summary["Avg_Cost_NonSaudi_Inhouse"] = inhouse_summary.apply(
         lambda row: row["Non_Saudi_Cost_Per_Employee"] / row["Non_Saudi_Inhouse"]
+        if row["Non_Saudi_Inhouse"] > 0
+        else 0,
+        axis=1,
+    )
+    inhouse_summary["Avg_Fully_Loaded_Saudi_Inhouse"] = inhouse_summary.apply(
+        lambda row: row["Fully_Loaded_Saudi_Cost"] / row["Saudi_Inhouse"] if row["Saudi_Inhouse"] > 0 else 0,
+        axis=1,
+    )
+    inhouse_summary["Avg_Fully_Loaded_NonSaudi_Inhouse"] = inhouse_summary.apply(
+        lambda row: row["Fully_Loaded_Non_Saudi_Cost"] / row["Non_Saudi_Inhouse"]
         if row["Non_Saudi_Inhouse"] > 0
         else 0,
         axis=1,
@@ -804,6 +826,10 @@ def process_workbook(
         fully_loaded_cost_inhouse = (
             inhouse_row["Fully_Loaded_Cost_Per_Inhouse_Employee"] if inhouse_row is not None else 0
         )
+        fully_loaded_saudi = inhouse_row["Avg_Fully_Loaded_Saudi_Inhouse"] if inhouse_row is not None else 0
+        fully_loaded_non_saudi = (
+            inhouse_row["Avg_Fully_Loaded_NonSaudi_Inhouse"] if inhouse_row is not None else 0
+        )
         avg_cost_outsourced = outsource_row["Avg_Cost_Per_Employee"] if outsource_row is not None else 0
         avg_outsource_base_cost = (
             outsource_row["Avg_Base_Cost_Excluding_Insurance_Service"]
@@ -869,6 +895,8 @@ def process_workbook(
                 "Avg Cost Outsourced Negotiated": avg_cost_outsourced_negotiated,
                 "Avg Outsourced Base Cost Excluding Insurance Service": avg_outsource_base_cost,
                 "Fully Loaded Cost per In-house Employee": fully_loaded_cost_inhouse,
+                "Avg Fully Loaded Cost Saudi Inhouse": fully_loaded_saudi,
+                "Avg Fully Loaded Cost Non-Saudi Inhouse": fully_loaded_non_saudi,
                 "Current Headcount": int(total_employees),
                 "Current In-House Count": int(total_inhouse),
                 "Current Outsourced Count": int(total_outsourced),
@@ -1177,9 +1205,16 @@ def prepare_model_data(
         else "Overall in-house average cost",
         axis=1,
     )
-    # Soft-input override: re-split the in-house average cost into Saudi vs. non-Saudi using the
-    # user-supplied premium (default 1.20, set on the Inputs screen); the user can change it
-    # to model "what if Saudis cost X% more / less" without re-uploading the workbook.
+    # Re-split the in-house average cost into Saudi vs. non-Saudi: with the Saudi premium set on
+    # the Inputs screen (default 1.20), or, with the payroll-cost switch on, with each family's
+    # own payroll ratio. Either way the family's in-house total stays as in the payroll.
+    if not data.empty:
+        premiums = data.apply(lambda row: family_saudi_premium(row, settings), axis=1, result_type="expand")
+        data["Saudi Premium Used"] = premiums[0].astype(float)
+        data["Saudi Cost Source"] = premiums[1]
+    else:
+        data["Saudi Premium Used"] = pd.Series(dtype=float)
+        data["Saudi Cost Source"] = pd.Series(dtype=object)
     data[
         ["Fully Loaded Cost per In-house Non-Saudi Employee", "Fully Loaded Cost per In-house Saudi Employee"]
     ] = data.apply(
@@ -1187,7 +1222,8 @@ def prepare_model_data(
             row["Fully Loaded Cost per In-house Employee"],
             row["Current Total In-house Saudi"],
             row["Current In-House Non-Saudi Count"],
-            saudi_premium=settings.saudi_cost_premium,
+            saudi_premium=row["Saudi Premium Used"],
+            minimum_premium=0.0 if row["Saudi Cost Source"] == SAUDI_COST_FROM_PAYROLL else 1.0,
         ),
         axis=1,
     )
@@ -1446,6 +1482,7 @@ FAMILY_CHANGE_COLUMNS = (
     "Monthly Saving (SAR)",
     "Payroll Saudi / Non-Saudi Cost",
     "Saudi Labor Fully Loaded Cost Premium Used (%)",
+    "Saudi Cost Source",
     "Cost Notes",
 )
 
@@ -1454,7 +1491,7 @@ def family_changes_frame(data: pd.DataFrame, results_df: pd.DataFrame, settings:
     """Per job family: today's mix against the recommendation, the monthly cost of each in the
     model and the saving, largest saving first.
 
-    "Payroll Saudi / Non-Saudi Cost" is the payroll's own ratio (Total Paid + Total Unpaid) for
+    "Payroll Saudi / Non-Saudi Cost" is the payroll's own ratio (fully loaded costs) for
     families with both; the model splits in-house cost with the Saudi pay premium instead."""
     if data.empty or results_df.empty:
         return pd.DataFrame(columns=list(FAMILY_CHANGE_COLUMNS))
@@ -1471,13 +1508,9 @@ def family_changes_frame(data: pd.DataFrame, results_df: pd.DataFrame, settings:
         current_non_saudi = int(safe_numeric(row.get("Current In-House Non-Saudi Count")))
         current_outsourced = int(safe_numeric(row.get("Current Outsourced Count")))
         recommended_outsourced = int(safe_numeric(plan.get("Outsourced Labor")))
-        saudi_avg = safe_numeric(row.get("Avg Cost Saudi Inhouse"))
-        non_saudi_avg = safe_numeric(row.get("Avg Cost Non-Saudi Inhouse"))
-        ratio = (
-            round(saudi_avg / non_saudi_avg, 2)
-            if current_saudi > 0 and current_non_saudi > 0 and non_saudi_avg > 0
-            else pd.NA
-        )
+        payroll_ratio = payroll_saudi_cost_ratio(row)
+        ratio = round(payroll_ratio, 2) if payroll_ratio is not None else pd.NA
+        family_premium = safe_numeric(row.get("Saudi Premium Used")) or premium
         notes = []
         if str(row.get("In-house Cost Source") or "Payroll") != "Payroll":
             notes.append(f"In-house cost {row.get('In-house Cost Source')}")
@@ -1496,7 +1529,8 @@ def family_changes_frame(data: pd.DataFrame, results_df: pd.DataFrame, settings:
             "Change in Outsourced": recommended_outsourced - current_outsourced,
             "Recommended Monthly Cost (SAR)": round(safe_numeric(plan.get("Total Cost (SAR)")), 2),
             "Payroll Saudi / Non-Saudi Cost": ratio,
-            "Saudi Labor Fully Loaded Cost Premium Used (%)": round((premium - 1) * 100, 1),
+            "Saudi Labor Fully Loaded Cost Premium Used (%)": round((family_premium - 1) * 100, 1),
+            "Saudi Cost Source": row.get("Saudi Cost Source") or SAUDI_COST_FROM_PREMIUM,
             "Cost Notes": "; ".join(notes),
         }
         if not is_target:
@@ -1514,7 +1548,7 @@ def family_changes_frame(data: pd.DataFrame, results_df: pd.DataFrame, settings:
 
 
 def _within_family_saudi_cost_ratio(changes: pd.DataFrame) -> float | None:
-    """Each family's payroll Saudi / non-Saudi cost ratio (Total Paid + Total Unpaid), averaged
+    """Each family's payroll Saudi / non-Saudi cost ratio (fully loaded costs), averaged
     over the families that have both, weighted by in-house headcount. Comparing within families
     keeps the BU's mix of roles from distorting it; set it against the Saudi pay premium."""
     column = "Payroll Saudi / Non-Saudi Cost"
@@ -1559,6 +1593,38 @@ def run_optimization(processed: ProcessedWorkbook, settings: OptimizationSetting
         "supplier_headroom": supplier_headroom,
         "family_changes": family_changes,
     }
+
+
+SAUDI_COST_FROM_PAYROLL = "Payroll"
+SAUDI_COST_FROM_PREMIUM = "Premium"
+SAUDI_COST_PREMIUM_FALLBACK = "Premium (family has no Saudis or no non-Saudis in-house)"
+# A payroll ratio outside this range is treated as a data problem and clipped.
+PAYROLL_SAUDI_RATIO_BOUNDS = (0.25, 4.0)
+
+
+def payroll_saudi_cost_ratio(row) -> float | None:
+    """A family's payroll Saudi / non-Saudi cost ratio (fully loaded averages), or None when it
+    lacks Saudis or non-Saudis in-house."""
+    saudi_count = safe_numeric(row.get("Current Total In-house Saudi"))
+    non_saudi_count = safe_numeric(row.get("Current In-House Non-Saudi Count"))
+    saudi = safe_numeric(row.get("Avg Fully Loaded Cost Saudi Inhouse"))
+    non_saudi = safe_numeric(row.get("Avg Fully Loaded Cost Non-Saudi Inhouse"))
+    if saudi_count <= 0 or non_saudi_count <= 0 or saudi <= 0 or non_saudi <= 0:
+        return None
+    return saudi / non_saudi
+
+
+def family_saudi_premium(row, settings: OptimizationSettings) -> tuple[float, str]:
+    """The Saudi / non-Saudi cost multiplier the model uses for one family, and where it
+    comes from: the Saudi premium, or with the payroll-cost switch on the family's own ratio."""
+    premium = max(1.0, safe_numeric(settings.saudi_cost_premium) or DEFAULT_SAUDI_COST_PREMIUM)
+    if not settings.use_payroll_saudi_costs:
+        return premium, SAUDI_COST_FROM_PREMIUM
+    ratio = payroll_saudi_cost_ratio(row)
+    if ratio is None:
+        return premium, SAUDI_COST_PREMIUM_FALLBACK
+    low, high = PAYROLL_SAUDI_RATIO_BOUNDS
+    return min(high, max(low, ratio)), SAUDI_COST_FROM_PAYROLL
 
 
 def _premium_percent(settings: OptimizationSettings) -> float:
@@ -1634,10 +1700,16 @@ def build_summary_data(
             else "Off",
         ),
         ("Saudi Labor Fully Loaded Cost Premium (%)", f"{_premium_percent(settings):.0f}"),
+        (
+            "Saudi / Non-Saudi Cost Basis",
+            "Payroll costs per family (the premium where a family lacks Saudis or non-Saudis)"
+            if settings.use_payroll_saudi_costs
+            else "Saudi premium for every family",
+        ),
     ]
     payroll_ratio = metadata.get("payroll_saudi_cost_ratio")
     if payroll_ratio:
-        rows.append(("Payroll Saudi / Non-Saudi Cost Within Families (Total Paid + Unpaid)", f"{safe_numeric(payroll_ratio):.2f}"))
+        rows.append(("Payroll Saudi / Non-Saudi Cost Within Families (Fully Loaded)", f"{safe_numeric(payroll_ratio):.2f}"))
     rows.append((
         "Outsource Cost Discount",
         f"{safe_numeric(settings.outsource_cost_discount):.0%}" if settings.outsource_cost_discount is not None else "Not set",

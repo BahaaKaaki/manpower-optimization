@@ -56,6 +56,8 @@ export type Settings = {
   protect_high_performers: boolean;
   high_performer_threshold: number;
   saudi_cost_premium: number;
+  // Use each family's own payroll Saudi / non-Saudi cost ratio instead of the premium.
+  use_payroll_saudi_costs: boolean;
   outsource_cost_discount: number | null;
   max_ratio_overrides: Record<string, string>;
   optimization_mode: OptimizationMode;

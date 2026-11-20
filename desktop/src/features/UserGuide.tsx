@@ -135,7 +135,9 @@ export function UserGuide({ open, onClose }: Props) {
                 (default 20%). The tool splits each family's actual in-house cost with it, so each
                 family's in-house total stays as in the payroll and the cost of each Saudization
                 step changes. The BU configuration Excel (Cost Assumptions) sets the starting value;
-                change it on the Inputs screen under Saudization for a single run.</dd>
+                change it on the Inputs screen under Saudization for a single run. The switch
+                <em> Use each family's payroll costs</em> replaces it with each family's own Saudi and
+                non-Saudi costs from the payroll; families without both keep the premium.</dd>
 
               <dt>Extra cost columns</dt>
               <dd>Name a payroll column <strong>Extra Cost</strong>, a dash, then what the cost is

@@ -90,6 +90,9 @@ def _metrics(scenario: dict[str, Any]) -> dict[str, Any]:
             if negotiated
             else "Off"
         ),
+        "Saudi / non-Saudi cost basis": (
+            "Payroll per family" if settings.get("use_payroll_saudi_costs") else "Saudi premium"
+        ),
         "Saudi labor fully loaded cost premium": (
             _percent_of(max(0.0, safe_numeric(settings.get("saudi_cost_premium")) - 1))
             if settings.get("saudi_cost_premium") is not None

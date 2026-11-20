@@ -164,6 +164,7 @@ class OptimizationSettingsRequest(BaseModel):
     protect_high_performers: bool = False
     high_performer_threshold: float = Field(default=4.0, ge=1.0, le=5.0)
     saudi_cost_premium: float = Field(default=1.20, ge=1.0, le=3.0)
+    use_payroll_saudi_costs: bool = False
     outsource_cost_discount: float | None = Field(default=None, ge=0, le=1)
     max_ratio_overrides: dict[str, str] = Field(default_factory=dict)
     # BU configuration overrides. Empty defaults preserve historical behavior.

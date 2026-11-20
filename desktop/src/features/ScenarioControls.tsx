@@ -479,6 +479,12 @@ export function ScenarioControls({
                   <InfoIcon title="How much more a Saudi employee costs than a non-Saudi in the same job family, fully loaded (salary, allowances, GOSI and other payroll costs). The tool splits each family's actual in-house cost with this premium, so the family's in-house total stays as in the payroll; what changes is the price of each move between Saudi and non-Saudi staff." />
                 </SubsectionLabel>
                 <FieldStack>
+                  <ToggleField
+                    label="Use each family's payroll costs"
+                    hint="On: each job family uses its own Saudi and non-Saudi costs from the payroll. The premium below then applies only to families without both Saudis and non-Saudis in-house."
+                    checked={Boolean(settings.use_payroll_saudi_costs)}
+                    onChange={(value) => onUpdate("use_payroll_saudi_costs", value)}
+                  />
                   <NumberField
                     label="Saudi cost premium over non-Saudi"
                     hint={
@@ -495,9 +501,11 @@ export function ScenarioControls({
                   />
                 </FieldStack>
                 <p className="field-caption">
-                  A Saudi employee is assumed to cost {premiumPercent}% more than a non-Saudi in the same
-                  job family. 0% = same cost. Each family's in-house total stays as in the payroll;
-                  the premium changes the cost of each Saudization step.
+                  {settings.use_payroll_saudi_costs
+                    ? `Each family's Saudi and non-Saudi costs come from the payroll, so a family where Saudis cost less keeps that. Families without both use ${premiumPercent}%. `
+                    : `A Saudi employee is assumed to cost ${premiumPercent}% more than a non-Saudi in the same job family. 0% = same cost. `}
+                  Each family's in-house total stays as in the payroll; only the cost of each Saudization
+                  step changes. The Family Changes sheet shows the figure each family used.
                 </p>
               </div>
               <div className="scenario-column">
