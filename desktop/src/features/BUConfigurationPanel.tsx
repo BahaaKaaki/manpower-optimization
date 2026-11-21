@@ -28,6 +28,8 @@ const EMPTY_CONFIG: BUConfiguration = {
   driver_overrides: {},
   saudi_cost_premium: null,
   outsource_cost_discount: null,
+  suppliers: [],
+  insurers: [],
 };
 
 export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props) {
@@ -217,6 +219,8 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
   // configuration has no "Saudization by Family" sheet.
   const saudizationIsConfigured = Array.isArray(config.saudization_families);
   const saudizationRows = hasSavedConfig ? saudizationFieldsFromConfig(config) : [];
+  const supplierRows = hasSavedConfig ? config.suppliers ?? [] : [];
+  const insurerRows = hasSavedConfig ? config.insurers ?? [] : [];
 
   return (
     <div className="bu-config-panel">
@@ -452,6 +456,16 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
               <span className="bu-config-toc-num">7</span>
               Saudization by Family
               <span className="bu-config-toc-count">{saudizationRows.length}</span>
+            </a>
+            <a href="#bu-config-suppliers" className="bu-config-toc-chip">
+              <span className="bu-config-toc-num">8</span>
+              Suppliers
+              <span className="bu-config-toc-count">{supplierRows.length}</span>
+            </a>
+            <a href="#bu-config-insurers" className="bu-config-toc-chip">
+              <span className="bu-config-toc-num">9</span>
+              Insurers
+              <span className="bu-config-toc-count">{insurerRows.length}</span>
             </a>
           </nav>
 
@@ -703,7 +717,91 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
             </table>
           </section>
 
+          <section className="bu-config-section" id="bu-config-suppliers">
+            <h3>
+              <span className="bu-config-section-num">8</span>
+              Suppliers
+              <span className="bu-config-section-count">
+                {supplierRows.length} supplier{supplierRows.length === 1 ? "" : "s"}
+              </span>
+            </h3>
+            <p className="bu-config-hint">
+              Terms per manpower supplier, matched to the payroll's Sponser column. A filled amount replaces
+              the payroll rows' own amount for that supplier; a blank one keeps the rows' amounts. Monthly SAR
+              per worker.
+            </p>
+            <table className="bu-config-table">
+              <thead>
+                <tr>
+                  <th>Supplier</th>
+                  <th>Service charge</th>
+                  <th>Insurance</th>
+                  <th>Risk</th>
+                  <th>Contract end</th>
+                </tr>
+              </thead>
+              <tbody>
+                {supplierRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="bu-config-empty-row">
+                      No suppliers listed: each outsourced worker's payroll row applies.
+                    </td>
+                  </tr>
+                ) : (
+                  supplierRows.map((row) => (
+                    <tr key={row.supplier}>
+                      <td>{row.supplier}</td>
+                      <td className="bu-config-active">{((value: number | null | undefined) => (value === null || value === undefined ? "Payroll row" : `SAR ${value.toLocaleString("en-US")}`))(row.service_charge)}</td>
+                      <td className="bu-config-active">{((value: number | null | undefined) => (value === null || value === undefined ? "Payroll row" : `SAR ${value.toLocaleString("en-US")}`))(row.insurance)}</td>
+                      <td className="bu-config-active">
+                        {row.risk === null || row.risk === undefined ? "Overall risk factor" : `${Math.round(row.risk * 100)}%`}
+                      </td>
+                      <td className="bu-config-active">{row.contract_end ?? "-"}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </section>
 
+          <section className="bu-config-section" id="bu-config-insurers">
+            <h3>
+              <span className="bu-config-section-num">9</span>
+              Insurers
+              <span className="bu-config-section-count">
+                {insurerRows.length} insurance compan{insurerRows.length === 1 ? "y" : "ies"}
+              </span>
+            </h3>
+            <p className="bu-config-hint">
+              Monthly insurance per worker, matched to the payroll's Insurance Company column. It wins over the
+              supplier's insurance. Without either, the tool's standard figure for the supplier applies (38 to
+              50 SAR a month).
+            </p>
+            <table className="bu-config-table">
+              <thead>
+                <tr>
+                  <th>Insurance company</th>
+                  <th>Insurance</th>
+                </tr>
+              </thead>
+              <tbody>
+                {insurerRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={2} className="bu-config-empty-row">
+                      No insurance companies listed.
+                    </td>
+                  </tr>
+                ) : (
+                  insurerRows.map((row) => (
+                    <tr key={row.insurer}>
+                      <td>{row.insurer}</td>
+                      <td className="bu-config-active">SAR {row.insurance.toLocaleString("en-US")}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </section>
         </>
       )}
     </div>

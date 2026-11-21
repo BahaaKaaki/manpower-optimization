@@ -110,7 +110,7 @@ export type CostColumnChecks = {
 
 export type InfeasibilityReason = { family: string | null; message: string };
 
-// Suppliers / Insurers sheets in the payroll workbook.
+// Suppliers / Insurers sheets of the BU configuration, as applied to the uploaded payroll.
 export type SupplierRow = {
   supplier: string;
   workers: number;
@@ -248,9 +248,23 @@ export type BUConfiguration = {
   // "Saudization by Family" sheet: families that get a Saudization field on the Inputs
   // screen, in order, with their starting minimum. Missing/null = the default three.
   saudization_families?: SaudizationFamily[] | null;
+  // "Suppliers" and "Insurers" sheets: terms per supplier / insurance company (monthly SAR per
+  // worker, risk 0-1). Empty = each outsourced worker's own payroll row applies.
+  suppliers?: SupplierTermsRow[];
+  insurers?: InsurerRow[];
 };
 
 export type SaudizationFamily = { family: string; rate: number };
+
+export type SupplierTermsRow = {
+  supplier: string;
+  service_charge: number | null;
+  insurance: number | null;
+  risk: number | null;
+  contract_end: string | null;
+};
+
+export type InsurerRow = { insurer: string; insurance: number };
 
 export type DetailTab = "insights" | "families" | "target" | "audit";
 

@@ -220,6 +220,8 @@ class AppStore:
     model_metadata: dict[str, Any] | None = None
     target_split = None
     optimization_payload: dict[str, Any] | None = None
+    # The supplier / insurer terms the payroll on screen was read with (from the BU configuration).
+    supplier_book = None
 
 
 store = AppStore()
@@ -560,12 +562,14 @@ async def upload_workbook(
         contents = await file.read()
         store.workbook_bytes = contents
         store.workbook_filename = file.filename
+        store.supplier_book = bu_config.supplier_book()
         store.processed = process_workbook(
             io.BytesIO(contents),
             custom_families=custom_specs,
             activity_mapping_overrides=bu_config.activity_mapping or None,
             profession_mapping_overrides=bu_config.profession_mapping or None,
             job_family_mapping_overrides=bu_config.job_family_mapping or None,
+            supplier_book=store.supplier_book,
         )
         store.model_data = None
         store.model_metadata = None
@@ -602,6 +606,8 @@ def reprocess_workbook(payload: ReprocessRequest) -> dict[str, Any]:
                 "the BU's Excel before uploading a payroll."
             ),
         )
+    if bu_config is not None:
+        store.supplier_book = bu_config.supplier_book()
     try:
         store.processed = process_workbook(
             io.BytesIO(store.workbook_bytes),
@@ -610,6 +616,7 @@ def reprocess_workbook(payload: ReprocessRequest) -> dict[str, Any]:
             activity_mapping_overrides=(bu_config.activity_mapping or None) if bu_config else None,
             profession_mapping_overrides=(bu_config.profession_mapping or None) if bu_config else None,
             job_family_mapping_overrides=(bu_config.job_family_mapping or None) if bu_config else None,
+            supplier_book=store.supplier_book,
         )
         store.model_data = None
         store.model_metadata = None

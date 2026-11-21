@@ -1,8 +1,10 @@
-"""Supplier and insurer terms from the payroll workbook's optional sheets.
+"""Supplier and insurer terms from the BU configuration's Suppliers and Insurers sheets.
 
 The client's idea (meeting notes, backlog item N): instead of editing every worker row,
 list each manpower supplier once with its terms, and each insurance company once with its
-rate. The Subcontractor sheet links a worker to them through its supplier column
+rate. They live in the BU configuration (they change rarely, like the rest of it), not in
+the monthly payroll export. The payroll's Subcontractor sheet links a worker to them through
+its supplier column
 (``Sponser`` in CPC's ERP; ``Sponsor`` / ``Supplier`` / ``Agency`` also work) and an
 optional ``Insurance Company`` column.
 
@@ -18,8 +20,8 @@ Precedence per outsourced worker:
   row's insurance column -> the supplier default (38 / 46 / 50 SAR).
 
 Without these sheets nothing changes. Problems in a sheet (unreadable numbers, duplicate
-rows with different terms) become warnings and the bad cell is ignored; they never block
-the upload.
+rows with different terms) are reported when the configuration is imported, and the import
+is refused until they are fixed.
 """
 
 from __future__ import annotations
@@ -108,25 +110,63 @@ def _find_sheet(sheet_names: list[str], wanted: str) -> str | None:
     return next((name for name in sheet_names if name.strip().lower() == wanted.lower()), None)
 
 
-def read_supplier_book(excel_source) -> SupplierBook:
+def supplier_book_from_frames(suppliers: pd.DataFrame | None, insurers: pd.DataFrame | None) -> SupplierBook:
+    """Read the Suppliers / Insurers sheets of a BU configuration workbook (as DataFrames)."""
     book = SupplierBook()
-    if hasattr(excel_source, "seek"):
-        excel_source.seek(0)
-    try:
-        workbook = pd.ExcelFile(excel_source)
-    except Exception:  # unreadable files are reported by the main reader
-        return book
-    suppliers_sheet = _find_sheet(workbook.sheet_names, SUPPLIERS_SHEET)
-    insurers_sheet = _find_sheet(workbook.sheet_names, INSURERS_SHEET)
-    if suppliers_sheet:
-        book.has_suppliers_sheet = True
-        _parse_suppliers(pd.read_excel(workbook, sheet_name=suppliers_sheet), book)
-    if insurers_sheet:
-        book.has_insurers_sheet = True
-        _parse_insurers(pd.read_excel(workbook, sheet_name=insurers_sheet), book)
-    if hasattr(excel_source, "seek"):
-        excel_source.seek(0)
+    if suppliers is not None:
+        _parse_suppliers(suppliers.copy(), book)
+    if insurers is not None:
+        _parse_insurers(insurers.copy(), book)
+    book.has_suppliers_sheet = bool(book.suppliers)
+    book.has_insurers_sheet = bool(book.insurers)
     return book
+
+
+def supplier_book_from_config(
+    suppliers: list[dict[str, Any]] | None, insurers: list[dict[str, Any]] | None
+) -> SupplierBook:
+    """The supplier book a BU configuration describes (its saved Suppliers / Insurers rows)."""
+    book = SupplierBook()
+    for entry in suppliers or []:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("supplier") or "").strip()
+        if not name:
+            continue
+        terms = SupplierTerms(
+            name=name,
+            service_charge=_number(entry.get("service_charge")),
+            insurance=_number(entry.get("insurance")),
+            risk=_share(entry.get("risk")) if entry.get("risk") is not None else None,
+            contract_end=_date_text(entry.get("contract_end")),
+        )
+        book.suppliers.setdefault(name_key(name), terms)
+    for entry in insurers or []:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("insurer") or "").strip()
+        rate = _number(entry.get("insurance"))
+        if name and rate is not None and rate >= 0:
+            book.insurers.setdefault(name_key(name), (name, rate))
+    book.has_suppliers_sheet = bool(book.suppliers)
+    book.has_insurers_sheet = bool(book.insurers)
+    return book
+
+
+def supplier_book_rows(book: SupplierBook) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(suppliers, insurers) as the plain rows a BU configuration stores."""
+    suppliers = [
+        {
+            "supplier": terms.name,
+            "service_charge": terms.service_charge,
+            "insurance": terms.insurance,
+            "risk": terms.risk,
+            "contract_end": terms.contract_end,
+        }
+        for terms in book.suppliers.values()
+    ]
+    insurers = [{"insurer": name, "insurance": rate} for name, rate in book.insurers.values()]
+    return suppliers, insurers
 
 
 def _parse_suppliers(df: pd.DataFrame, book: SupplierBook) -> None:

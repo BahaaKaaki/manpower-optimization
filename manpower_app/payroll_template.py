@@ -22,7 +22,6 @@ from manpower_app.payroll_schema import (
     column_headers,
 )
 from manpower_app.pipeline import REQUIRED_INHOUSE_COLUMNS, REQUIRED_SUBCONTRACTOR_COLUMNS
-from manpower_app.suppliers import INSURER_SHEET_COLUMNS, SUPPLIER_SHEET_COLUMNS
 
 # Monthly SAR per employee. Same list (and spellings) the cost engine adds up.
 INHOUSE_COST_COLUMNS = column_headers(INHOUSE_COST_SCHEMA)
@@ -83,8 +82,8 @@ def build_payroll_template() -> bytes:
          "names exactly as written.", _NOTE_FONT),
         ("Grey headers are optional: Hire Date (Inhouse) enables tenure protection, Manpower "
          "Performance (1-5, Inhouse) enables high-performer protection, Sponser (the supplier) links "
-         "each outsourced worker to the Suppliers sheet and sets the default insurance cost, and "
-         "Insurance Company links to the Insurers sheet.", _NOTE_FONT),
+         "each outsourced worker to the BU configuration's Suppliers sheet and sets the default "
+         "insurance cost, and Insurance Company links to its Insurers sheet.", _NOTE_FONT),
         ("Nationality counts as Saudi when it says Saudi, Saudi Arabian, Saudi Arabia, KSA or "
          "K.S.A (or \u0633\u0639\u0648\u062f\u064a in Arabic).", _NOTE_FONT),
         ("", None),
@@ -102,19 +101,6 @@ def build_payroll_template() -> bytes:
         ("", None),
         ("Your own extra columns (names, IDs, departments...) can stay; the tool ignores columns it "
          "does not use.", _NOTE_FONT),
-        ("", None),
-        ("Suppliers and Insurers sheets (optional)", Font(bold=True)),
-        ("Suppliers: one row per manpower supplier, named exactly as in the Subcontractor sheet's "
-         "Sponser column, with its Service Charge and Insurance (monthly SAR per worker), an optional "
-         "Risk (e.g. 20%) and Contract End. A filled cell replaces the amount on every worker row of that "
-         "supplier, so changing a supplier's rate is one cell. Blank cells keep the worker rows' values.",
-         _NOTE_FONT),
-        ("Insurers: one row per insurance company with its monthly rate per worker, linked through the "
-         "Subcontractor sheet's Insurance Company column. An insurer's rate wins over the supplier's.",
-         _NOTE_FONT),
-        ("A supplier's Risk replaces the overall risk factor for its workers: each job family uses the "
-         "average over its outsourced workers. The BU configuration's per-family risk still wins.",
-         _NOTE_FONT),
     ]
     for row, (text, font) in enumerate(lines, start=1):
         cell = readme.cell(row=row, column=1, value=text or None)
@@ -141,15 +127,6 @@ def build_payroll_template() -> bytes:
             (list(EXTRA_COST_TEMPLATE_COLUMNS), _EXTRA_FILL),
         ],
     )
-
-    for title, headers in (("Suppliers", SUPPLIER_SHEET_COLUMNS), ("Insurers", INSURER_SHEET_COLUMNS)):
-        ws = wb.create_sheet(title)
-        ws.append(list(headers))
-        for cell in ws[1]:
-            cell.fill = _OPTIONAL_FILL
-            cell.font = _HEADER_FONT
-            ws.column_dimensions[cell.column_letter].width = max(16, len(str(cell.value)) + 6)
-        ws.freeze_panes = "A2"
 
     buffer = io.BytesIO()
     wb.save(buffer)

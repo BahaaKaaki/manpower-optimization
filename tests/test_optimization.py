@@ -1191,6 +1191,8 @@ class BUConfigurationExcelRoundTripTests(unittest.TestCase):
                 "Drivers",
                 "Cost Assumptions",
                 "Saudization by Family",
+                "Suppliers",
+                "Insurers",
             ],
         )
 
@@ -1925,7 +1927,7 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertIn("Engineer", body["outsourceability"])
         self.assertIn("Quarries Foreman", body["max_ratios"])
 
-    def test_bu_configuration_template_returns_xlsx_with_eight_sheets(self):
+    def test_bu_configuration_template_returns_xlsx_with_ten_sheets(self):
         r = self.client.get("/bu/configuration/template?bu_code=MGIC")
         self.assertEqual(r.status_code, 200)
         self.assertIn("spreadsheetml", r.headers["content-type"])
@@ -1943,6 +1945,8 @@ class ApiSmokeTests(unittest.TestCase):
                 "Drivers",
                 "Cost Assumptions",
                 "Saudization by Family",
+                "Suppliers",
+                "Insurers",
             },
         )
 

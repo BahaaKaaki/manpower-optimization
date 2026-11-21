@@ -175,7 +175,7 @@ class ExtraCostColumnTests(unittest.TestCase):
 class PayrollTemplateTests(unittest.TestCase):
     def test_template_has_required_columns_and_four_extra_cost_placeholders(self):
         wb = openpyxl.load_workbook(io.BytesIO(build_payroll_template()))
-        self.assertEqual(wb.sheetnames, ["README", "Inhouse", "Subcontractor", "Suppliers", "Insurers"])
+        self.assertEqual(wb.sheetnames, ["README", "Inhouse", "Subcontractor"])
         inhouse = [cell.value for cell in wb["Inhouse"][1]]
         sub = [cell.value for cell in wb["Subcontractor"][1]]
         for column in REQUIRED_INHOUSE_COLUMNS:

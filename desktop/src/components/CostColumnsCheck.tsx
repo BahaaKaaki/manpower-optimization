@@ -32,7 +32,7 @@ export function CostColumnsCheck({ checks }: { checks?: CostColumnChecks }) {
         ? INSURANCE_NOTES[checks.subcontractor.insurance]
         : undefined
       : defaulted > 0
-        ? `${defaulted} outsourced worker${defaulted === 1 ? " has" : "s have"} no insurance amount in the payroll or the Suppliers / Insurers sheets, so the supplier's default insurance applies (38-50 SAR a month).`
+        ? `${defaulted} outsourced worker${defaulted === 1 ? " has" : "s have"} no insurance amount in the payroll or the BU configuration's Suppliers / Insurers sheets, so the tool's standard figure for their supplier applies (38-50 SAR a month).`
         : undefined;
 
   return (
