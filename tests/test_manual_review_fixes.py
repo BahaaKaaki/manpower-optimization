@@ -145,12 +145,13 @@ class SummarySheetTests(unittest.TestCase):
 
 class InsuranceDefaultTests(unittest.TestCase):
     def test_upload_counts_workers_left_on_the_default_insurance(self):
-        from test_suppliers import INSURERS, SUPPLIERS, _payroll as supplier_payroll
+        from test_suppliers import _config, _payroll as supplier_payroll
 
         plain = process_workbook(io.BytesIO(supplier_payroll()))
         self.assertEqual(plain.cost_columns["subcontractor"]["insurance_defaulted"], 20)
-        # Ewan's workers are insured with Bupa (Insurers sheet); Arco has no insurance anywhere.
-        with_sheets = process_workbook(io.BytesIO(supplier_payroll(suppliers=SUPPLIERS, insurers=INSURERS)))
+        # Ewan's workers are insured with Bupa (the configuration's Insurers sheet); Arco has no
+        # insurance anywhere.
+        with_sheets = process_workbook(io.BytesIO(supplier_payroll()), supplier_book=_config().supplier_book())
         self.assertEqual(with_sheets.cost_columns["subcontractor"]["insurance_defaulted"], 10)
 
 

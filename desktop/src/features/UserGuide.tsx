@@ -147,7 +147,8 @@ export function UserGuide({ open, onClose }: Props) {
 
               <dt>BU configuration</dt>
               <dd>Each BU's own Excel: how payroll professions and locations map to job families,
-                plus ratios, cost assumptions and Saudization by family. MGIC comes
+                plus ratios, cost assumptions, Saudization by family, and supplier and insurer
+                terms (service charge, insurance, risk). MGIC comes
                 with the tool's built-in configuration; another BU's payroll can be uploaded once
                 its configuration Excel has been uploaded.</dd>
             </dl>

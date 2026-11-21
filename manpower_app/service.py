@@ -39,7 +39,7 @@ from manpower_app.optimization import (
     solve_optimization,
 )
 from manpower_app.payroll_schema import check_cost_columns
-from manpower_app.suppliers import apply_supplier_terms, read_supplier_book, summarize_suppliers
+from manpower_app.suppliers import SupplierBook, apply_supplier_terms, summarize_suppliers
 from manpower_app.pipeline import read_manpower_workbook
 from manpower_app.ratios import (
     build_current_ratio_display,
@@ -500,6 +500,7 @@ def process_workbook(
     activity_mapping_overrides: dict[str, str] | None = None,
     profession_mapping_overrides: dict[str, str] | None = None,
     job_family_mapping_overrides: dict[str, str] | None = None,
+    supplier_book: SupplierBook | None = None,
 ) -> ProcessedWorkbook:
     """
     `payroll_pair_overrides`: maps "<activity>|<profession>" keys directly to a canonical
@@ -511,6 +512,9 @@ def process_workbook(
     pipeline. Allow a Business Unit to define raw->standardized translations and
     activity-profession -> family routing specific to its operations. Each is layered
     ON TOP of the hardcoded defaults; missing entries fall back to defaults.
+
+    `supplier_book`: the BU configuration's Suppliers / Insurers terms. None = every
+    outsourced worker's amounts come from their own row (or the supplier default insurance).
     """
     custom_families = custom_families or []
     custom_by_name = custom_families_by_name(custom_families)
@@ -753,9 +757,9 @@ def process_workbook(
         ),
         axis=1,
     )
-    # Insurance and supplier service charge per worker: from the optional Suppliers /
-    # Insurers sheets when filled, else from the worker's row (same as before the sheets).
-    supplier_book = read_supplier_book(excel_source)
+    # Insurance and supplier service charge per worker: from the BU configuration's Suppliers /
+    # Insurers sheets when filled, else from the worker's row.
+    supplier_book = supplier_book or SupplierBook()
     subcontractor_df = apply_supplier_terms(subcontractor_df, supplier_book, service_fee_column)
     subcontractor_df["Cost_Per_Employee"] = (
         subcontractor_df["Outsource_Base_Cost_Excluding_Insurance_Service"]

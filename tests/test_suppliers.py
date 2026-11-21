@@ -1,4 +1,5 @@
-"""Suppliers / Insurers sheets in the payroll workbook: one row per supplier or insurer."""
+"""Suppliers / Insurers sheets of the BU configuration: one row per supplier or insurer, applied
+to the outsourced workers of the uploaded payroll."""
 
 from __future__ import annotations
 
@@ -8,11 +9,10 @@ import unittest
 from datetime import datetime
 
 import openpyxl
-import pandas as pd
 
+from manpower_app.bu_config_io import BUConfigurationPayload, build_workbook, parse_workbook
 from manpower_app.payroll_template import build_payroll_template
 from manpower_app.service import OptimizationSettings, process_workbook, run_optimization, supplier_headroom_frame
-from manpower_app.suppliers import read_supplier_book
 
 INHOUSE = ["No", "Location", "Profession", "Nationality", "Total Paid", "Total Unpaid",
            "Basic", "Housing Paid", "Trans Paid", "Medical Paid", "EOS Paid", "Value O.T (SAR)"]
@@ -20,10 +20,11 @@ SUB = ["No", "Working in", "Profession", "Nationality", "Basic", "Housing Paid",
        "Gosi", "Value O.T (SAR)", "Government Fees", "E.O.S monthly", "Service Margin", "Sponser", "Insurance Company"]
 
 
-def _payroll(*, suppliers=None, insurers=None) -> bytes:
+def _payroll(*, extra_sheets: bool = False) -> bytes:
     """40 in-house skilled labourers (4,200 each, non-Saudi) and 20 outsourced: 10 from Ewan
     insured with Bupa, 10 from Arco without an insurance company. Base cost 2,750, row
-    service margin 100."""
+    service margin 100. ``extra_sheets`` adds Suppliers / Insurers sheets to the payroll file,
+    which the tool does not read (the terms live in the BU configuration)."""
     wb = openpyxl.Workbook()
     inhouse = wb.active
     inhouse.title = "Inhouse"
@@ -35,15 +36,28 @@ def _payroll(*, suppliers=None, insurers=None) -> bytes:
     for i in range(20):
         supplier, insurer = ("Ewan", "Bupa") if i < 10 else ("Arco", None)
         sub.append([100 + i, "Quarries", "Skilled Labor", "Bangladeshi", 2400, 200, 100, 50, 0, 0, 0, 0, 100, supplier, insurer])
-    if suppliers is not None:
+    if extra_sheets:
         ws = wb.create_sheet("Suppliers")
         ws.append(["Supplier", "Service Charge", "Insurance", "Risk", "Contract End"])
-        for row in suppliers:
-            ws.append(row)
-    if insurers is not None:
+        ws.append(["Ewan", 9999, 9999, None, None])
         ws = wb.create_sheet("Insurers")
         ws.append(["Insurance Company", "Insurance"])
-        for row in insurers:
+        ws.append(["Bupa", 9999])
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+def _config_workbook(suppliers=None, insurers=None) -> bytes:
+    """A BU configuration Excel (the tool's own template) with these Suppliers / Insurers rows."""
+    wb = openpyxl.load_workbook(io.BytesIO(build_workbook("MGIC", "MGIC", BUConfigurationPayload())))
+    for title, headers, rows in (
+        ("Suppliers", ["Supplier", "Service Charge", "Insurance", "Risk", "Contract End"], suppliers),
+        ("Insurers", ["Insurance Company", "Insurance"], insurers),
+    ):
+        ws = wb[title]
+        ws.delete_rows(2, ws.max_row)
+        for row in rows or []:
             ws.append(row)
     buffer = io.BytesIO()
     wb.save(buffer)
@@ -58,45 +72,73 @@ SUPPLIERS = [
 INSURERS = [["Bupa", 120]]
 
 
-class SupplierSheetParsingTests(unittest.TestCase):
+def _config() -> BUConfigurationPayload:
+    config, errors = parse_workbook(_config_workbook(SUPPLIERS, INSURERS))
+    assert errors == [], errors
+    return config
+
+
+class ConfigurationSheetTests(unittest.TestCase):
     def test_terms_are_read_with_flexible_values(self):
-        book = read_supplier_book(io.BytesIO(_payroll(suppliers=SUPPLIERS, insurers=INSURERS)))
+        book = _config().supplier_book()
         self.assertTrue(book.has_suppliers_sheet and book.has_insurers_sheet)
         ewan = book.suppliers["ewan"]
         self.assertEqual((ewan.service_charge, ewan.insurance, ewan.risk, ewan.contract_end), (650, 40, 0.2, "2027-06-30"))
         self.assertIsNone(book.suppliers["arco"].service_charge)
         self.assertEqual(book.suppliers["mahara"].risk, 0.25)
         self.assertEqual(book.insurers["bupa"], ("Bupa", 120))
-        self.assertEqual(book.warnings, [])
 
-    def test_bad_cells_become_warnings_not_errors(self):
-        book = read_supplier_book(io.BytesIO(_payroll(
+    def test_bad_cells_stop_the_import(self):
+        config, errors = parse_workbook(_config_workbook(
             suppliers=[["Ewan", "lots", 40, "200%", None], ["Ewan", 999, 1, None, None]],
             insurers=[["Bupa", -5]],
-        )))
-        joined = "\n".join(book.warnings)
+        ))
+        joined = "\n".join(errors)
         self.assertIn("'Ewan' Service Charge isn't a valid amount", joined)
         self.assertIn("'Ewan' risk must be between 0% and 100%", joined)
         self.assertIn("'Ewan' is listed twice with different terms", joined)
         self.assertIn("Insurers sheet: 'Bupa' rate isn't a valid amount", joined)
-        self.assertEqual(book.suppliers["ewan"].insurance, 40)  # the valid cell still counts
+        self.assertNotIn("ignored", joined)
+
+    def test_template_rows_round_trip_and_examples_are_skipped(self):
+        config = _config()
+        again, errors = parse_workbook(build_workbook("MGIC", "MGIC", config))
+        self.assertEqual(errors, [])
+        self.assertEqual((again.suppliers, again.insurers), (config.suppliers, config.insurers))
+        self.assertEqual(BUConfigurationPayload.from_dict(config.to_dict()).suppliers, config.suppliers)
+        empty, errors = parse_workbook(build_workbook("UAAC", None, BUConfigurationPayload()))
+        self.assertEqual((empty.suppliers, empty.insurers, errors), ([], [], []))
+
+    def test_sheets_live_in_the_configuration_not_the_payroll_template(self):
+        config_sheets = openpyxl.load_workbook(io.BytesIO(build_workbook("MGIC", "MGIC", BUConfigurationPayload()))).sheetnames
+        self.assertIn("Suppliers", config_sheets)
+        self.assertIn("Insurers", config_sheets)
+        payroll = openpyxl.load_workbook(io.BytesIO(build_payroll_template()))
+        self.assertEqual(payroll.sheetnames, ["README", "Inhouse", "Subcontractor"])
+        self.assertIn("Insurance Company", [c.value for c in payroll["Subcontractor"][1]])
 
 
 class SupplierCostTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.plain = process_workbook(io.BytesIO(_payroll()))
-        cls.with_terms = process_workbook(io.BytesIO(_payroll(suppliers=SUPPLIERS, insurers=INSURERS)))
+        cls.with_terms = process_workbook(io.BytesIO(_payroll()), supplier_book=_config().supplier_book())
 
-    def test_without_sheets_the_row_values_apply(self):
+    def test_without_terms_the_row_values_apply(self):
         sub = self.plain.subcontractor_cleaned
         self.assertEqual(set(sub["Service_Charge_Per_Employee"]), {100})
         ewan = sub[sub["Supplier"] == "Ewan"]["Insurance_Per_Employee"]
         arco = sub[sub["Supplier"] == "Arco"]["Insurance_Per_Employee"]
-        self.assertEqual((set(ewan), set(arco)), ({38}, {50}))  # supplier defaults
+        self.assertEqual((set(ewan), set(arco)), ({38}, {50}))  # standard figures
         self.assertEqual(self.plain.suppliers["has_suppliers_sheet"], False)
 
-    def test_sheet_terms_replace_the_rows_with_insurer_rates_winning(self):
+    def test_sheets_in_the_payroll_file_are_not_read(self):
+        processed = process_workbook(io.BytesIO(_payroll(extra_sheets=True)))
+        sub = processed.subcontractor_cleaned
+        self.assertEqual(set(sub["Service_Charge_Per_Employee"]), {100})
+        self.assertNotIn(9999, set(sub["Insurance_Per_Employee"]))
+
+    def test_configuration_terms_replace_the_rows_with_insurer_rates_winning(self):
         sub = self.with_terms.subcontractor_cleaned
         ewan = sub[sub["Supplier"] == "Ewan"].iloc[0]
         arco = sub[sub["Supplier"] == "Arco"].iloc[0]
@@ -131,11 +173,9 @@ class SupplierCostTests(unittest.TestCase):
         workbook = openpyxl.load_workbook(io.BytesIO(payload["export_bytes"]))
         self.assertIn("Supplier Headroom", workbook.sheetnames)
 
-    def test_template_and_api(self):
-        wb = openpyxl.load_workbook(io.BytesIO(build_payroll_template()))
-        self.assertEqual([c.value for c in wb["Suppliers"][1]], ["Supplier", "Service Charge", "Insurance", "Risk", "Contract End"])
-        self.assertIn("Insurance Company", [c.value for c in wb["Subcontractor"][1]])
 
+class ApiTests(unittest.TestCase):
+    def test_upload_and_reread_use_the_configuration_terms(self):
         from fastapi.testclient import TestClient
 
         from manpower_api import auth
@@ -144,20 +184,44 @@ class SupplierCostTests(unittest.TestCase):
 
         client = TestClient(app)
         client.headers.update({"Authorization": f"Bearer {auth.issue_token()}"})
+        configuration = {**_mgic_bu_configuration_dict(), **{
+            key: value for key, value in _config().to_dict().items() if key in ("suppliers", "insurers")
+        }}
         upload = client.post(
             "/workbooks/upload",
-            files={"file": ("payroll.xlsx", io.BytesIO(_payroll(suppliers=SUPPLIERS, insurers=INSURERS)),
+            files={"file": ("payroll.xlsx", io.BytesIO(_payroll()),
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
-            data={"bu_configuration": json.dumps(_mgic_bu_configuration_dict())},
+            data={"bu_configuration": json.dumps(configuration)},
         )
         self.assertEqual(upload.status_code, 200, upload.text)
         self.assertEqual(upload.json()["suppliers"]["unused_suppliers"], ["Mahara"])
+
+        # Re-reading without a configuration (custom families only) keeps the terms ...
+        kept = client.post("/workbooks/reprocess", json={"custom_families": []})
+        self.assertEqual(kept.json()["suppliers"]["unused_suppliers"], ["Mahara"])
         run = client.post("/optimization/run", json={})
         self.assertEqual(run.status_code, 200, run.text)
-        suppliers = {row["Supplier"] for row in run.json()["supplier_headroom"]}
-        self.assertEqual(suppliers, {"Ewan", "Arco"})
-        restored = client.get("/optimization/results")
-        self.assertIn("supplier_headroom", restored.json())
+        self.assertEqual({row["Supplier"] for row in run.json()["supplier_headroom"]}, {"Ewan", "Arco"})
+        self.assertIn("supplier_headroom", client.get("/optimization/results").json())
+
+        # ... and re-reading with a configuration that has none clears them.
+        cleared = client.post(
+            "/workbooks/reprocess",
+            json={"custom_families": [], "bu_configuration": _mgic_bu_configuration_dict()},
+        )
+        self.assertEqual(cleared.json()["suppliers"]["has_suppliers_sheet"], False)
+
+        # Importing the configuration Excel returns the rows the app saves.
+        imported = client.post(
+            "/bu/configuration/import",
+            files={"file": ("config.xlsx", io.BytesIO(_config_workbook(SUPPLIERS, INSURERS)),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        self.assertEqual(imported.status_code, 200, imported.text)
+        body = imported.json()
+        self.assertEqual(body["errors"], [])
+        self.assertEqual([row["supplier"] for row in body["configuration"]["suppliers"]], ["Ewan", "Arco", "Mahara"])
+        self.assertEqual(body["configuration"]["insurers"], [{"insurer": "Bupa", "insurance": 120.0}])
 
 
 if __name__ == "__main__":

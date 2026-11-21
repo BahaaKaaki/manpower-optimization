@@ -84,12 +84,14 @@ export async function upgradeOldDefaultPremium(
   return upgraded;
 }
 
-/** What decides how a payroll is read: the BU and its three mapping tables. */
+/** What decides how a payroll is read: the BU, its three mapping tables and its supplier terms. */
 export function mappingSignature(code: BusinessUnitCode | null, config: BUConfiguration | null | undefined): string {
   return JSON.stringify([
     code,
     config?.profession_mapping ?? {},
     config?.activity_mapping ?? {},
     config?.job_family_mapping ?? {},
+    config?.suppliers ?? [],
+    config?.insurers ?? [],
   ]);
 }
