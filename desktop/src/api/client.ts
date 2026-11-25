@@ -3,6 +3,7 @@ import type {
   CustomFamilySpec,
   OptimizationResponse,
   Settings,
+  SupplierTermsRow,
   TargetSplitResponse,
   UploadResponse,
 } from "../types";
@@ -226,6 +227,9 @@ export type AssumptionDefaults = {
   profession_mapping: Record<string, string>;
   activity_mapping: Record<string, string>;
   job_family_mapping: Record<string, string>;
+  // MGIC's suppliers with their insurance, and the default for any other supplier.
+  suppliers?: SupplierTermsRow[];
+  default_supplier_insurance?: number;
 };
 
 export async function fetchAssumptionDefaults() {

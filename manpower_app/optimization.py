@@ -70,45 +70,18 @@ def _minimum_inhouse_required(row):
     return min(total_headcount, max(0, minimum_inhouse))
 
 
-def _saudi_lower_bound(
-    row,
-    *,
-    can_reduce_current_saudi,
-    tenure_constraint_active,
-    protect_current_saudi_percent=None,
-):
-    """Lower bound for in-house Saudi count per family.
-
-    `protect_current_saudi_percent` (0.0–1.0) is the dynamic-protection field added in
-    batch 2 — when supplied it takes precedence over the legacy boolean. The bool path
-    is preserved for Streamlit and back-compat callers.
-
-    The result is capped at the target Current Headcount so a Target-mode reduction
-    (e.g. target=0 for a family) is always feasible — protection is bounded by what
-    the target actually allows."""
-    total_headcount = int(safe_numeric(row.get("Current Headcount")))
-    current_saudi = int(safe_numeric(row.get("Current Total In-house Saudi")))
-    tenured_saudi = (
-        int(safe_numeric(row.get("Tenured Saudi In-House"))) if tenure_constraint_active else 0
-    )
-    if protect_current_saudi_percent is not None:
-        pct = max(0.0, min(1.0, safe_numeric(protect_current_saudi_percent)))
-        # Round half-up so 50% of 5 = 3 (consultant's spec from screenshot 1's yellow
-        # row), not 2 (banker's rounding).
-        floor_from_current = math.ceil(current_saudi * pct - 1e-9)
-    else:
-        floor_from_current = 0 if can_reduce_current_saudi else current_saudi
-    raw_lb = max(floor_from_current, tenured_saudi)
-    # Cap at total_headcount so e.g. target = 0 or target < current_saudi can still be
-    # feasible — the LP's headcount-equality constraint (O + NS + S == total) would
-    # otherwise become unsatisfiable.
-    return min(total_headcount, raw_lb)
+def _tenured(row, column, tenure_constraint_active) -> int:
+    return int(safe_numeric(row.get(column))) if tenure_constraint_active else 0
 
 
-def _non_saudi_lower_bound(row, *, tenure_constraint_active):
-    if not tenure_constraint_active:
-        return 0
-    return int(safe_numeric(row.get("Tenured Non-Saudi In-House")))
+def _kept_by(tenured: int, high_performers: int) -> str:
+    """Which protection keeps people in-house, in words, for the conflict messages."""
+    parts = []
+    if tenured > 0:
+        parts.append("tenure protection")
+    if high_performers > 0:
+        parts.append("high-performer protection")
+    return " and ".join(parts)
 
 
 def _clamp_results_to_valid_ranges(data):
@@ -153,31 +126,21 @@ class FamilyBounds:
     minimum_inhouse: int
     risk: float
     family_rate: float | None
+    # Which protection sets each floor ("tenure protection", "high-performer protection"
+    # or both), so a conflict message can name it. Empty when nothing is protected.
+    saudi_kept_by: str = ""
+    non_saudi_kept_by: str = ""
 
 
-def _strict_zero_saudi(
-    *,
-    enforce_saudization,
-    saudization_rate,
-    can_reduce_current_saudi,
-    tenure_constraint_active,
-    protect_current_saudi_percent,
-) -> bool:
-    # "Strict zero Saudi" applies when the user explicitly drops Saudization to 0
-    # AND allows reducing current Saudis. Without this, the LP keeps existing
-    # Saudis whenever they happen to be cheaper — confusing to users who set
-    # 0% expecting "no Saudis". Tenure protection still wins (no eviction of
-    # tenured staff). Explicit dynamic protection (>0%) also takes precedence —
-    # the user can't simultaneously ask to keep 60% of Saudis AND drive to zero.
+def _strict_zero_saudi(*, enforce_saudization, saudization_rate, tenure_constraint_active) -> bool:
+    # "Strict zero Saudi" applies when the user explicitly drops Saudization to 0.
+    # Without this, the LP keeps Saudis wherever they happen to be cheaper, which
+    # confuses users who set 0% expecting "no Saudis". Tenure protection still wins
+    # (no eviction of tenured staff).
     return bool(
         enforce_saudization
         and safe_numeric(saudization_rate) <= 0
-        and can_reduce_current_saudi
         and not tenure_constraint_active
-        and (
-            protect_current_saudi_percent is None
-            or safe_numeric(protect_current_saudi_percent) <= 0
-        )
     )
 
 
@@ -186,18 +149,17 @@ def family_bounds(
     *,
     enforce_saudization,
     saudization_rate,
-    can_reduce_current_saudi,
     tenure_constraint_active,
     profession_saudization_rates,
-    protect_current_saudi_percent=None,
 ) -> list[FamilyBounds]:
-    """Per-family bounds, one per row of ``data`` in row order."""
+    """Per-family bounds, one per row of ``data`` in row order.
+
+    Today's Saudis are not protected: the only floors come from tenure and high-performer
+    protection (which keep staff of either nationality in-house) and the all-Saudi family."""
     strict_zero_saudi = _strict_zero_saudi(
         enforce_saudization=enforce_saudization,
         saudization_rate=saudization_rate,
-        can_reduce_current_saudi=can_reduce_current_saudi,
         tenure_constraint_active=tenure_constraint_active,
-        protect_current_saudi_percent=protect_current_saudi_percent,
     )
     bounds: list[FamilyBounds] = []
     for _, row in data.iterrows():
@@ -208,6 +170,7 @@ def family_bounds(
             profession_rate is not None and safe_numeric(profession_rate) > 0
         )
 
+        saudi_kept_by = non_saudi_kept_by = ""
         # Family-specific overrides applied BEFORE any LP variables are built so
         # they win over every other constraint:
         #   • Idle Saudi Labor → all-Saudi by definition.
@@ -230,26 +193,19 @@ def family_bounds(
             saudi_ub = 0
         else:
             max_outsourced = max_outsourced_allowed(row)
-            saudi_lb = _saudi_lower_bound(
-                row,
-                can_reduce_current_saudi=can_reduce_current_saudi,
-                tenure_constraint_active=tenure_constraint_active,
-                protect_current_saudi_percent=protect_current_saudi_percent,
-            )
-            non_saudi_lb = _non_saudi_lower_bound(row, tenure_constraint_active=tenure_constraint_active)
-            # Phase 3: high-performer in-house floors. Per-classification lower
-            # bounds set in prepare_model_data — non-zero only when the user
-            # turned protection on AND we're in Current mode. Each one bumps
-            # the Saudi / Non-Saudi LB up so the high performers cannot be
-            # outsourced or reclassified.
+            tenured_saudi = _tenured(row, "Tenured Saudi In-House", tenure_constraint_active)
+            tenured_non_saudi = _tenured(row, "Tenured Non-Saudi In-House", tenure_constraint_active)
+            # High-performer in-house floors, set in prepare_model_data: non-zero only when
+            # the user turned the protection on in Current mode. They keep high performers
+            # from being outsourced or replaced.
             hp_saudi_floor = int(safe_numeric(row.get("High Performer Saudi Floor", 0)))
             hp_non_saudi_floor = int(safe_numeric(row.get("High Performer Non-Saudi Floor", 0)))
-            saudi_lb = max(saudi_lb, hp_saudi_floor)
-            non_saudi_lb = max(non_saudi_lb, hp_non_saudi_floor)
-            # Floors mustn't exceed total headcount (sanity guard for malformed
-            # input — would otherwise produce an infeasible LP).
-            saudi_lb = min(total_headcount, saudi_lb)
-            non_saudi_lb = min(total_headcount, non_saudi_lb)
+            # Floors are capped at the family's headcount, so a Target-mode reduction (e.g. a
+            # target of 0) stays feasible: O + NS + S == total would otherwise be impossible.
+            saudi_lb = min(total_headcount, max(tenured_saudi, hp_saudi_floor))
+            non_saudi_lb = min(total_headcount, max(tenured_non_saudi, hp_non_saudi_floor))
+            saudi_kept_by = _kept_by(tenured_saudi, hp_saudi_floor)
+            non_saudi_kept_by = _kept_by(tenured_non_saudi, hp_non_saudi_floor)
             non_saudi_ub = None
             # Strict-zero override: force Saudi count to 0 when the user set
             # Saudization = 0 with protection off, EXCEPT for families with an
@@ -275,6 +231,8 @@ def family_bounds(
                 minimum_inhouse=_minimum_inhouse_required(row),
                 risk=_risk_factor(row),
                 family_rate=safe_numeric(profession_rate) if profession_rate is not None else None,
+                saudi_kept_by=saudi_kept_by,
+                non_saudi_kept_by=non_saudi_kept_by,
             )
         )
     return bounds
@@ -302,10 +260,8 @@ def solve_optimization(
     *,
     enforce_saudization,
     saudization_rate,
-    can_reduce_current_saudi,
     tenure_constraint_active,
     profession_saudization_rates,
-    protect_current_saudi_percent=None,
 ):
     """Solve the manpower optimization LP and write final headcount columns onto ``data``.
 
@@ -315,8 +271,8 @@ def solve_optimization(
     * ``Outsourced + NonSaudi + Saudi == Current Headcount`` (per row)
     * ``Outsourced * (1 - risk) + NonSaudi + Saudi >= Minimum Headcount Needed`` (per row)
     * ``Outsourced <= max_outsourced_allowed`` (driven by Outsourceability Type / Outsourced v1 cap)
-    * ``Saudi >= current_saudi`` when ``can_reduce_current_saudi`` is False
     * ``Saudi >= tenured_saudi``, ``NonSaudi >= tenured_non_saudi`` when ``tenure_constraint_active`` is True
+    * ``Saudi`` / ``NonSaudi`` >= the family's high performers when that protection is on
     * ``sum(Saudi) >= rate * sum(Saudi + NonSaudi)`` when ``enforce_saudization`` is True
     * ``Saudi_i >= profession_rate * (Saudi_i + NonSaudi_i)`` for each job family that has a
       profession rate set in ``profession_saudization_rates``
@@ -331,10 +287,8 @@ def solve_optimization(
         data,
         enforce_saudization=enforce_saudization,
         saudization_rate=saudization_rate,
-        can_reduce_current_saudi=can_reduce_current_saudi,
         tenure_constraint_active=tenure_constraint_active,
         profession_saudization_rates=profession_saudization_rates,
-        protect_current_saudi_percent=protect_current_saudi_percent,
     )
 
     prob = pulp.LpProblem("Manpower_Optimization", pulp.LpMinimize)
@@ -395,25 +349,40 @@ def _family_feasible(bounds: FamilyBounds) -> bool:
     return _solves(prob)
 
 
+def _people(count: int, word: str) -> str:
+    """'1 non-Saudi', '3 non-Saudis'."""
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
+def _kept(count: int, word: str, kept_by: str) -> str:
+    """'1 non-Saudi is kept in-house by high-performer protection'."""
+    verb = "is" if count == 1 else "are"
+    return f"{_people(count, word)} {verb} kept in-house by {kept_by or 'protection'}"
+
+
 def _explain_family(b: FamilyBounds) -> str:
     name = b.family
     if b.saudi_lb + b.non_saudi_lb > b.total:
         return (
-            f"{name}: the protections keep {b.saudi_lb} Saudis and {b.non_saudi_lb} non-Saudis, "
-            f"more than its {b.total} people."
+            f"{name}: {_kept(b.saudi_lb, 'Saudi', b.saudi_kept_by)} and "
+            f"{_kept(b.non_saudi_lb, 'non-Saudi', b.non_saudi_kept_by)}, more than its "
+            f"{b.total} people."
         )
     rate = b.family_rate or 0.0
     if rate > 0 and b.non_saudi_lb > 0:
+        kept_by = b.non_saudi_kept_by or "protection"
         if rate >= 1:
             return (
                 f"{name}: a 100% Saudi minimum means every in-house person must be Saudi, but "
-                f"{b.non_saudi_lb} non-Saudis are protected."
+                f"{_kept(b.non_saudi_lb, 'non-Saudi', kept_by)}. Lower the family's minimum or "
+                f"turn off {kept_by}."
             )
         needed = math.ceil(rate / (1 - rate) * b.non_saudi_lb - 1e-9)
         if needed + b.non_saudi_lb > b.total:
             return (
-                f"{name}: a {_percent(rate)} Saudi minimum next to {b.non_saudi_lb} protected "
-                f"non-Saudis needs {needed} Saudis, but the family has {b.total} people."
+                f"{name}: {_kept(b.non_saudi_lb, 'non-Saudi', kept_by)}, so a {_percent(rate)} "
+                f"Saudi minimum needs {_people(needed, 'Saudi')} next to them, but the family has "
+                f"{b.total} people. Lower the family's minimum or turn off {kept_by}."
             )
     if rate > 0 and b.saudi_ub == 0:
         return f"{name}: it has a {_percent(rate)} Saudi minimum but Saudis are capped at 0."
@@ -453,10 +422,8 @@ def explain_infeasibility(
     *,
     enforce_saudization,
     saudization_rate,
-    can_reduce_current_saudi,
     tenure_constraint_active,
     profession_saudization_rates,
-    protect_current_saudi_percent=None,
 ) -> list[dict[str, str | None]]:
     """Plain-language reasons a run had no solution: per family when one family's own rules
     conflict, otherwise the overall Saudization rate vs. the most the protections allow.
@@ -465,10 +432,8 @@ def explain_infeasibility(
         data,
         enforce_saudization=enforce_saudization,
         saudization_rate=saudization_rate,
-        can_reduce_current_saudi=can_reduce_current_saudi,
         tenure_constraint_active=tenure_constraint_active,
         profession_saudization_rates=profession_saudization_rates,
-        protect_current_saudi_percent=protect_current_saudi_percent,
     )
     reasons = [
         {"family": family.family, "message": _explain_family(family)}

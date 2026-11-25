@@ -100,6 +100,7 @@ import {
   ensureMgicConfiguration,
   hasMappings,
   mappingSignature,
+  upgradeMgicSuppliers,
   upgradeOldDefaultPremium,
 } from "./utils/buConfig";
 import { persistGet, persistSet } from "./utils/persistence";
@@ -122,9 +123,6 @@ function scenarioSettings(merged: Settings): Settings {
 const defaultSettings: Settings = {
   enforce_saudization: true,
   saudization_rate: 0.3,
-  can_reduce_current_saudi: false,
-  // Default 1.0 = "Protect all current Saudis" (matches today's UX when the toggle is on).
-  protect_current_saudi_percent: 1.0,
   risk_factor: 0.25,
   negotiated_rates: false,
   negotiated_insurance_cost: 0,
@@ -254,6 +252,13 @@ export default function App() {
           stored = await ensureMgicConfiguration();
         } catch {
           // The Configuration panel seeds it too; the upload screen says what to do.
+        }
+      }
+      if (bu === "MGIC" && apiReady && !locked) {
+        try {
+          stored = await upgradeMgicSuppliers(bu, stored);
+        } catch {
+          // Tried again next time; until then the payroll rows and the default insurance apply.
         }
       }
       stored = await upgradeOldDefaultPremium(bu, stored);

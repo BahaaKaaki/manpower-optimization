@@ -124,7 +124,9 @@ export function UserGuide({ open, onClose }: Props) {
 
               <dt>Saudization rate</dt>
               <dd>Saudi employees as a percentage of the <strong>in-house</strong> workforce.
-                Outsourced workers are excluded. This matches the Nitaqat formula.</dd>
+                Outsourced workers are excluded. This matches the Nitaqat formula. Today's Saudis are
+                not kept as such: to keep a job family Saudi, give it a minimum under Saudization by
+                Job Family (e.g. 100%).</dd>
 
               <dt>Outsourceability</dt>
               <dd>A per-family rule: <em>Fully Outsourceable</em>, <em>Partially Outsourceable</em>,
@@ -147,8 +149,8 @@ export function UserGuide({ open, onClose }: Props) {
 
               <dt>BU configuration</dt>
               <dd>Each BU's own Excel: how payroll professions and locations map to job families,
-                plus ratios, cost assumptions, Saudization by family, and supplier and insurer
-                terms (service charge, insurance, risk). MGIC comes
+                plus ratios, cost assumptions, Saudization by family, and supplier terms (service
+                charge, insurance, risk). MGIC comes
                 with the tool's built-in configuration; another BU's payroll can be uploaded once
                 its configuration Excel has been uploaded.</dd>
             </dl>

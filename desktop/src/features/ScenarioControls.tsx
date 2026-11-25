@@ -631,14 +631,11 @@ export function ScenarioControls({
             </div>
           </AccordionSection>
 
-          {/* Workforce Protection is available in BOTH Current and Target mode.
-              Previously this whole accordion was hidden in Target mode, but the
-              saved Saudi/tenure protection values still applied silently — so a
-              50% protection set in Current mode leaked into Target runs with no
-              visible control (consultant R6). Showing the panel in both modes
-              fixes the leak and lets the user set protection per mode. The
-              high-performer sub-block stays Current-mode only because the engine
-              ignores it in Target mode by design (Phase 3). */}
+          {/* Workforce Protection is available in BOTH Current and Target mode, so a
+              protection set in one mode never applies unseen in the other. Today's Saudis
+              are not protected as such: families that must stay Saudi get a minimum under
+              Saudization by Job Family. The high-performer sub-block stays Current-mode
+              only because the engine ignores it in Target mode by design. */}
           <AccordionSection
             id="protection"
             title="Workforce Protection"
@@ -646,29 +643,6 @@ export function ScenarioControls({
             onToggle={toggleSection}
           >
             <FieldStack>
-              <ToggleField
-                label="Protect Current Saudis"
-                hint="On: optimizer cannot reduce current Saudis. Set the % below to protect a fraction instead of all."
-                checked={(settings.protect_current_saudi_percent ?? 1) > 0}
-                onChange={(value) => {
-                  onUpdate("protect_current_saudi_percent", value ? 1 : 0);
-                  onUpdate("can_reduce_current_saudi", !value);
-                }}
-              />
-              <NumberField
-                label="Protection level"
-                min={0}
-                max={100}
-                step={5}
-                value={Math.round(((settings.protect_current_saudi_percent ?? 1) * 100))}
-                disabled={(settings.protect_current_saudi_percent ?? 1) <= 0}
-                suffix="% of current Saudis"
-                onChange={(value) => {
-                  const pct = Math.max(0, Math.min(100, value)) / 100;
-                  onUpdate("protect_current_saudi_percent", pct);
-                  onUpdate("can_reduce_current_saudi", pct <= 0);
-                }}
-              />
               <ToggleField
                 label="Protect tenured employees"
                 checked={hasTenureColumn && settings.protect_tenured_inhouse}

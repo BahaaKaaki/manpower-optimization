@@ -7,7 +7,12 @@ import {
   type AssumptionDefaults,
 } from "../api/client";
 import { type BUConfiguration, type BusinessUnitCode } from "../types";
-import { migrateMgicConfiguration, mgicSeedConfiguration } from "../utils/buConfig";
+import {
+  DEFAULT_SUPPLIER_INSURANCE,
+  migrateMgicConfiguration,
+  mgicSeedConfiguration,
+  upgradeMgicSuppliers,
+} from "../utils/buConfig";
 import { persistGet, persistSet } from "../utils/persistence";
 import { saudizationFieldLabel, saudizationFieldsFromConfig } from "../utils/saudization";
 
@@ -28,8 +33,8 @@ const EMPTY_CONFIG: BUConfiguration = {
   driver_overrides: {},
   saudi_cost_premium: null,
   outsource_cost_discount: null,
+  default_supplier_insurance: null,
   suppliers: [],
-  insurers: [],
 };
 
 export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props) {
@@ -94,15 +99,19 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
             Object.keys(stored.activity_mapping).length === 0 ||
             !stored.job_family_mapping ||
             Object.keys(stored.job_family_mapping).length === 0);
+        let current = stored;
         if (needsMigration && fetchedDefaults) {
-          const migrated = migrateMgicConfiguration(stored, fetchedDefaults);
-          await persistSet(configKey(buCode), migrated);
+          current = migrateMgicConfiguration(stored, fetchedDefaults);
+          await persistSet(configKey(buCode), current);
           if (cancelled) return;
-          setConfig(migrated);
-          setHasSavedConfig(true);
-          return;
         }
-        setConfig(stored);
+        if (fetchedDefaults) {
+          // MGIC's five suppliers and their insurance, added once to a configuration saved
+          // before they moved out of the code.
+          current = (await upgradeMgicSuppliers(buCode, current, fetchedDefaults)) ?? current;
+          if (cancelled) return;
+        }
+        setConfig(current);
         setHasSavedConfig(true);
         return;
       }
@@ -220,7 +229,7 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
   const saudizationIsConfigured = Array.isArray(config.saudization_families);
   const saudizationRows = hasSavedConfig ? saudizationFieldsFromConfig(config) : [];
   const supplierRows = hasSavedConfig ? config.suppliers ?? [] : [];
-  const insurerRows = hasSavedConfig ? config.insurers ?? [] : [];
+  const defaultInsurance = config.default_supplier_insurance ?? DEFAULT_SUPPLIER_INSURANCE;
 
   return (
     <div className="bu-config-panel">
@@ -462,11 +471,6 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
               Suppliers
               <span className="bu-config-toc-count">{supplierRows.length}</span>
             </a>
-            <a href="#bu-config-insurers" className="bu-config-toc-chip">
-              <span className="bu-config-toc-num">9</span>
-              Insurers
-              <span className="bu-config-toc-count">{insurerRows.length}</span>
-            </a>
           </nav>
 
           <section className="bu-config-section" id="bu-config-profession">
@@ -672,6 +676,14 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
                       : "Not set"}
                   </td>
                 </tr>
+                <tr>
+                  <td>Default supplier insurance</td>
+                  <td className="bu-config-active">
+                    {config.default_supplier_insurance != null
+                      ? `SAR ${config.default_supplier_insurance.toLocaleString("en-US")} per worker per month`
+                      : `Not set (tool default SAR ${DEFAULT_SUPPLIER_INSURANCE})`}
+                  </td>
+                </tr>
               </tbody>
             </table>
           </section>
@@ -728,7 +740,9 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
             <p className="bu-config-hint">
               Terms per manpower supplier, matched to the payroll's Sponser column. A filled amount replaces
               the payroll rows' own amount for that supplier; a blank one keeps the rows' amounts. Monthly SAR
-              per worker.
+              per worker. When neither gives an insurance amount (for example the payroll shows an insurance
+              class), the default supplier insurance applies (SAR {defaultInsurance.toLocaleString("en-US")}, in
+              Cost Assumptions).
             </p>
             <table className="bu-config-table">
               <thead>
@@ -744,7 +758,8 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
                 {supplierRows.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="bu-config-empty-row">
-                      No suppliers listed: each outsourced worker's payroll row applies.
+                      No suppliers listed: each outsourced worker's payroll row applies, else the default
+                      supplier insurance.
                     </td>
                   </tr>
                 ) : (
@@ -752,50 +767,11 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
                     <tr key={row.supplier}>
                       <td>{row.supplier}</td>
                       <td className="bu-config-active">{((value: number | null | undefined) => (value === null || value === undefined ? "Payroll row" : `SAR ${value.toLocaleString("en-US")}`))(row.service_charge)}</td>
-                      <td className="bu-config-active">{((value: number | null | undefined) => (value === null || value === undefined ? "Payroll row" : `SAR ${value.toLocaleString("en-US")}`))(row.insurance)}</td>
+                      <td className="bu-config-active">{row.insurance === null || row.insurance === undefined ? `Payroll row, else SAR ${defaultInsurance.toLocaleString("en-US")}` : `SAR ${row.insurance.toLocaleString("en-US")}`}</td>
                       <td className="bu-config-active">
                         {row.risk === null || row.risk === undefined ? "Overall risk factor" : `${Math.round(row.risk * 100)}%`}
                       </td>
                       <td className="bu-config-active">{row.contract_end ?? "-"}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </section>
-
-          <section className="bu-config-section" id="bu-config-insurers">
-            <h3>
-              <span className="bu-config-section-num">9</span>
-              Insurers
-              <span className="bu-config-section-count">
-                {insurerRows.length} insurance compan{insurerRows.length === 1 ? "y" : "ies"}
-              </span>
-            </h3>
-            <p className="bu-config-hint">
-              Monthly insurance per worker, matched to the payroll's Insurance Company column. It wins over the
-              supplier's insurance. Without either, the tool's standard figure for the supplier applies (38 to
-              50 SAR a month).
-            </p>
-            <table className="bu-config-table">
-              <thead>
-                <tr>
-                  <th>Insurance company</th>
-                  <th>Insurance</th>
-                </tr>
-              </thead>
-              <tbody>
-                {insurerRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={2} className="bu-config-empty-row">
-                      No insurance companies listed.
-                    </td>
-                  </tr>
-                ) : (
-                  insurerRows.map((row) => (
-                    <tr key={row.insurer}>
-                      <td>{row.insurer}</td>
-                      <td className="bu-config-active">SAR {row.insurance.toLocaleString("en-US")}</td>
                     </tr>
                   ))
                 )}

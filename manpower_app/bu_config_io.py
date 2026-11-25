@@ -33,9 +33,8 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 import pandas as pd
 
+from manpower_app.costs import DEFAULT_SUPPLIER_INSURANCE
 from manpower_app.suppliers import (
-    INSURER_SHEET_COLUMNS,
-    INSURERS_SHEET,
     SUPPLIER_SHEET_COLUMNS,
     SUPPLIERS_SHEET,
     SupplierBook,
@@ -68,6 +67,7 @@ DRIVER_SUPERVISORS = sorted([
 COST_ASSUMPTIONS = [
     ("Saudi pay premium", "How much more Saudi employees cost than non-Saudis (e.g. 1.20 = 20% more). Must be between 1.0 and 3.0. Blank = use the tool's default (1.20). This is the starting value of the Saudi Labor Fully Loaded Cost Premium on the Inputs screen, where it can still be changed per run."),
     ("Outsource cost discount", "Fraction outsourced labor is cheaper than non Saudi in-house (between 0.0 and 1.0). Blank = use the workbook's per-family value."),
+    ("Default supplier insurance", "Monthly insurance per outsourced worker (SAR) for a supplier with no Insurance amount in the Suppliers sheet, when the payroll row has no amount either. Blank = 38."),
 ]
 
 
@@ -87,6 +87,7 @@ class BUConfigurationPayload:
     # Cost assumptions (BU-level baselines)
     saudi_cost_premium: float | None = None
     outsource_cost_discount: float | None = None
+    default_supplier_insurance: float | None = None
 
     # Saudization by Job Family: the families that get their own Saudization field on the
     # Inputs screen, in display order, each with its starting minimum (0-1):
@@ -95,12 +96,10 @@ class BUConfigurationPayload:
     # (Engineer / Representative / Management).
     saudization_families: list[dict[str, Any]] | None = None
 
-    # Supplier and insurer terms ("Suppliers" and "Insurers" sheets), one row each:
-    # [{"supplier", "service_charge", "insurance", "risk", "contract_end"}] and
-    # [{"insurer", "insurance"}]. Monthly SAR per worker; risk 0-1. Empty = each worker's
-    # own payroll row applies.
+    # Supplier terms ("Suppliers" sheet), one row per supplier:
+    # [{"supplier", "service_charge", "insurance", "risk", "contract_end"}]. Monthly SAR per
+    # worker; risk 0-1. A blank term = each worker's own payroll row applies.
     suppliers: list[dict[str, Any]] = field(default_factory=list)
-    insurers: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -112,13 +111,13 @@ class BUConfigurationPayload:
             "driver_overrides": {k: list(v) for k, v in self.driver_overrides.items()},
             "saudi_cost_premium": self.saudi_cost_premium,
             "outsource_cost_discount": self.outsource_cost_discount,
+            "default_supplier_insurance": self.default_supplier_insurance,
             "saudization_families": (
                 [dict(entry) for entry in self.saudization_families]
                 if self.saudization_families is not None
                 else None
             ),
             "suppliers": [dict(entry) for entry in self.suppliers],
-            "insurers": [dict(entry) for entry in self.insurers],
         }
 
     @classmethod
@@ -135,6 +134,7 @@ class BUConfigurationPayload:
             },
             saudi_cost_premium=payload.get("saudi_cost_premium"),
             outsource_cost_discount=payload.get("outsource_cost_discount"),
+            default_supplier_insurance=_optional_amount(payload.get("default_supplier_insurance")),
             saudization_families=_saudization_families_from_payload(payload.get("saudization_families")),
             **_supplier_rows_from_payload(payload),
         )
@@ -149,13 +149,13 @@ class BUConfigurationPayload:
             and not self.driver_overrides
             and self.saudi_cost_premium is None
             and self.outsource_cost_discount is None
+            and self.default_supplier_insurance is None
             and self.saudization_families is None
             and not self.suppliers
-            and not self.insurers
         )
 
     def supplier_book(self) -> SupplierBook:
-        return supplier_book_from_config(self.suppliers, self.insurers)
+        return supplier_book_from_config(self.suppliers, self.default_supplier_insurance)
 
 
 # Saudization fields shown when a configuration has no "Saudization by Family" sheet:
@@ -169,11 +169,20 @@ SAUDIZATION_SHEET = "Saudization by Family"
 
 
 def _supplier_rows_from_payload(payload: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """Tolerant decode of the saved supplier / insurer rows (persisted by the desktop app)."""
+    """Tolerant decode of the saved supplier rows (persisted by the desktop app)."""
     raw_suppliers = payload.get("suppliers") if isinstance(payload.get("suppliers"), list) else []
-    raw_insurers = payload.get("insurers") if isinstance(payload.get("insurers"), list) else []
-    suppliers, insurers = supplier_book_rows(supplier_book_from_config(raw_suppliers, raw_insurers))
-    return {"suppliers": suppliers, "insurers": insurers}
+    return {"suppliers": supplier_book_rows(supplier_book_from_config(raw_suppliers))}
+
+
+def _optional_amount(value: Any) -> float | None:
+    """A saved non-negative amount, or None when blank or unreadable."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        amount = float(value)
+    except (TypeError, ValueError):
+        return None
+    return amount if amount >= 0 else None
 _YES_VALUES = {"yes", "y", "true", "1", "x", "✓", "show"}
 _NO_VALUES = {"", "no", "n", "false", "0", "hide", "-"}
 
@@ -217,7 +226,6 @@ def build_workbook(
     _build_cost_assumptions_sheet(wb.create_sheet("Cost Assumptions"), config)
     _build_saudization_sheet(wb.create_sheet(SAUDIZATION_SHEET), config)
     _build_suppliers_sheet(wb.create_sheet(SUPPLIERS_SHEET), config)
-    _build_insurers_sheet(wb.create_sheet(INSURERS_SHEET), config)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -320,13 +328,13 @@ def _build_readme_sheet(ws, bu_code: str, bu_name: str | None, is_empty: bool):
             "4) Ratios. Set the max supervisor:worker ratio for each supervisor family.\n"
             "5) Drivers. List which (Activity, Profession) pairs count toward each "
             "supervisor.\n"
-            "6) Cost Assumptions. Saudi pay premium + outsource cost discount.\n"
+            "6) Cost Assumptions. Saudi pay premium, outsource cost discount and default "
+            "supplier insurance.\n"
             "7) Saudization by Family. Set Show in tool = Yes for each job family that "
             "needs its own Saudization field on the Inputs screen, with its starting "
             "minimum (e.g. 25%).\n"
             "8) Suppliers. One row per manpower supplier, named as in the payroll's Sponser "
-            "column: service charge, insurance, risk and contract end.\n"
-            "9) Insurers. One row per insurance company with its monthly cost per worker.\n\n"
+            "column: service charge, insurance, risk and contract end.\n\n"
             "Anything left blank falls back to the tool's defaults at engine time. The "
             "Job Families sheet includes a side reference of the canonical family names "
             "and their default outsourceability so you know which families to route your "
@@ -543,6 +551,7 @@ def _build_cost_assumptions_sheet(ws, config: BUConfigurationPayload):
     value_lookup = {
         "Saudi pay premium": config.saudi_cost_premium,
         "Outsource cost discount": config.outsource_cost_discount,
+        "Default supplier insurance": config.default_supplier_insurance,
     }
     for key, note in COST_ASSUMPTIONS:
         v = value_lookup[key]
@@ -783,6 +792,13 @@ def _parse_cost_assumptions(ws, config: BUConfigurationPayload, errors: list[str
                 )
                 continue
             config.outsource_cost_discount = value
+        elif key_normalized == "default supplier insurance":
+            if value < 0.0:
+                errors.append(
+                    f"Cost Assumptions: 'Default supplier insurance' can't be negative (got {value})"
+                )
+                continue
+            config.default_supplier_insurance = value
         else:
             errors.append(f"Cost Assumptions: unknown knob '{key}' (typo?)")
 
@@ -866,7 +882,7 @@ def _parse_saudization(ws, config: BUConfigurationPayload, errors: list[str]):
 
 
 # ──────────────────────────────────────────────────────────────────────────
-# Suppliers and Insurers sheets
+# Suppliers sheet
 
 
 def _sheet_note(ws, text: str, merge: str = "H1:I18"):
@@ -892,8 +908,8 @@ def _build_suppliers_sheet(ws, config: BUConfigurationPayload):
                 entry.get("contract_end"),
             ])
     else:
-        _append_example_row(ws, "(example) Ewan", 650, 38, 0.2, "2027-06-30")
-        _append_example_row(ws, "(example) Arco", 800, 50, None, None)
+        _append_example_row(ws, "(example) Supplier A", 650, 38, 0.2, "2027-06-30")
+        _append_example_row(ws, "(example) Supplier B", None, 50, None, None)
     for (cell,) in ws.iter_rows(min_row=2, max_row=ws.max_row + 50, min_col=4, max_col=4):
         cell.number_format = "0%"
     ws.freeze_panes = "A2"
@@ -906,33 +922,13 @@ def _build_suppliers_sheet(ws, config: BUConfigurationPayload):
         "Service Charge and Insurance: monthly SAR per worker. A filled cell replaces the amount "
         "on every payroll row of that supplier, so a rate change is one cell. A blank cell keeps "
         "the payroll rows' own amounts.\n\n"
+        "Insurance: when neither this sheet nor the payroll row gives an amount (for example the "
+        "payroll shows an insurance class such as C), the Default supplier insurance in Cost "
+        f"Assumptions applies ({DEFAULT_SUPPLIER_INSURANCE:g} SAR unless changed there).\n\n"
         "Risk (optional, e.g. 20%): replaces the overall risk factor for that supplier's workers. "
         "Each job family uses the average over its outsourced workers.\n\n"
         "Contract End (optional): shown on the Data Upload screen.\n\n"
         "Leave the sheet empty to use the payroll rows for every supplier.",
-    )
-
-
-def _build_insurers_sheet(ws, config: BUConfigurationPayload):
-    """Insurance Company | Insurance (monthly SAR per worker)."""
-    ws.append(list(INSURER_SHEET_COLUMNS))
-    _style_header_row(ws)
-    if config.insurers:
-        for entry in config.insurers:
-            ws.append([entry.get("insurer"), entry.get("insurance")])
-    else:
-        _append_example_row(ws, "(example) Bupa", 45)
-    ws.freeze_panes = "A2"
-    ws.column_dimensions["A"].width = 30
-    ws.column_dimensions["B"].width = 14
-    _sheet_note(
-        ws,
-        "Insurers: one row per insurance company with its monthly cost per worker, named as in the "
-        "payroll's Insurance Company column.\n\n"
-        "An insurer's cost wins over the supplier's insurance in the Suppliers sheet, which wins "
-        "over the payroll row. When none of them gives an amount, the tool's standard figure for the "
-        "supplier applies (38 to 50 SAR a month).",
-        merge="E1:F12",
     )
 
 
@@ -950,14 +946,10 @@ def _sheet_frame(ws) -> pd.DataFrame | None:
 
 def _parse_supplier_sheets(wb, config: BUConfigurationPayload, errors: list[str]):
     suppliers_name = next((name for name in wb.sheetnames if name.strip().lower() == SUPPLIERS_SHEET.lower()), None)
-    insurers_name = next((name for name in wb.sheetnames if name.strip().lower() == INSURERS_SHEET.lower()), None)
-    if suppliers_name is None and insurers_name is None:
+    if suppliers_name is None:
         return
-    book = supplier_book_from_frames(
-        _sheet_frame(wb[suppliers_name]) if suppliers_name else None,
-        _sheet_frame(wb[insurers_name]) if insurers_name else None,
-    )
+    book = supplier_book_from_frames(_sheet_frame(wb[suppliers_name]))
     for warning in book.warnings:
         errors.append(warning.replace("; ignored.", ".").replace("; the first row is used.", "."))
-    config.suppliers, config.insurers = supplier_book_rows(book)
+    config.suppliers = supplier_book_rows(book)
 

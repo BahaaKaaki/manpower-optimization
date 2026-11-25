@@ -129,10 +129,6 @@ export function comparisonRows(scenarios: SavedScenario[]): Array<{ label: strin
     },
     { label: "Risk factor", values: value((s) => `${Math.round(s.settings.risk_factor * 100)}%`) },
     {
-      label: "Protect current Saudis",
-      values: value((s) => `${Math.round((s.settings.protect_current_saudi_percent ?? 1) * 100)}%`),
-    },
-    {
       label: "Negotiated rates",
       values: value((s) =>
         s.settings.negotiated_rates

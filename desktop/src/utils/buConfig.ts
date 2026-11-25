@@ -7,6 +7,10 @@ export const DEFAULT_SAUDI_COST_PREMIUM = 1.2;
 // Versions up to 0.2.0 seeded MGIC's configuration with the old default (1.10).
 const OLD_DEFAULT_SAUDI_COST_PREMIUM = 1.1;
 const PREMIUM_UPGRADE_KEY = "migrations:mgic-premium-20";
+// MGIC's configuration gains its five suppliers and their insurance (they used to be built in).
+const SUPPLIERS_UPGRADE_KEY = "migrations:mgic-supplier-insurance";
+/** Monthly insurance per outsourced worker (SAR) when nothing else gives an amount. */
+export const DEFAULT_SUPPLIER_INSURANCE = 38;
 
 /** Where a BU's configuration is kept on this computer. */
 export function buConfigKey(code: BusinessUnitCode | string): string {
@@ -34,6 +38,8 @@ export function mgicSeedConfiguration(defaults: AssumptionDefaults): BUConfigura
     driver_overrides: { ...defaults.drivers },
     saudi_cost_premium: DEFAULT_SAUDI_COST_PREMIUM,
     outsource_cost_discount: null,
+    default_supplier_insurance: defaults.default_supplier_insurance ?? DEFAULT_SUPPLIER_INSURANCE,
+    suppliers: (defaults.suppliers ?? []).map((row) => ({ ...row })),
   };
 }
 
@@ -84,6 +90,35 @@ export async function upgradeOldDefaultPremium(
   return upgraded;
 }
 
+/**
+ * MGIC's saved configuration from an earlier version has no suppliers: the tool used to apply
+ * their insurance (SAED AZKA 46, ARCO 50, the rest 38) out of sight. Add the five suppliers and
+ * the default insurance to it once, so the figures are visible and editable in the configuration.
+ * A Suppliers list the user set up themselves is left alone. Needs the engine (for the defaults).
+ */
+export async function upgradeMgicSuppliers(
+  code: BusinessUnitCode,
+  stored: BUConfiguration | null,
+  defaults?: AssumptionDefaults | null,
+): Promise<BUConfiguration | null> {
+  if (code !== "MGIC" || !stored) return stored;
+  if (await persistGet<boolean>(SUPPLIERS_UPGRADE_KEY, false)) return stored;
+  if ((stored.suppliers ?? []).length > 0 && stored.default_supplier_insurance != null) {
+    await persistSet(SUPPLIERS_UPGRADE_KEY, true);
+    return stored;
+  }
+  const seed = defaults ?? (await fetchAssumptionDefaults());
+  const upgraded: BUConfiguration = {
+    ...stored,
+    suppliers: (stored.suppliers ?? []).length > 0 ? stored.suppliers : (seed.suppliers ?? []).map((row) => ({ ...row })),
+    default_supplier_insurance:
+      stored.default_supplier_insurance ?? seed.default_supplier_insurance ?? DEFAULT_SUPPLIER_INSURANCE,
+  };
+  await persistSet(buConfigKey(code), upgraded);
+  await persistSet(SUPPLIERS_UPGRADE_KEY, true);
+  return upgraded;
+}
+
 /** What decides how a payroll is read: the BU, its three mapping tables and its supplier terms. */
 export function mappingSignature(code: BusinessUnitCode | null, config: BUConfiguration | null | undefined): string {
   return JSON.stringify([
@@ -92,6 +127,6 @@ export function mappingSignature(code: BusinessUnitCode | null, config: BUConfig
     config?.activity_mapping ?? {},
     config?.job_family_mapping ?? {},
     config?.suppliers ?? [],
-    config?.insurers ?? [],
+    config?.default_supplier_insurance ?? null,
   ]);
 }

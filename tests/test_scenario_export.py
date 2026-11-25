@@ -32,7 +32,6 @@ def _scenario(name: str, *, optimized: float, current: float | None, saudi_rate:
             "saudization_rate": saudi_rate,
             "family_saudization_rates": {"Engineer": 0.25, "Driver": 0.0},
             "risk_factor": 0.25,
-            "protect_current_saudi_percent": 1.0,
             "negotiated_rates": True,
             "negotiated_insurance_cost": 60,
             "negotiated_service_margin": 300,

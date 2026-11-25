@@ -31,7 +31,7 @@ SUBCONTRACTOR_COST_COLUMNS = [
     INSURANCE_COLUMN.header,
     SERVICE_MARGIN_COLUMN.header,
 ]
-SUBCONTRACTOR_OPTIONAL_COLUMNS = ["Sponser", "Insurance Company"]
+SUBCONTRACTOR_OPTIONAL_COLUMNS = ["Sponser"]
 
 _REQUIRED_FILL = PatternFill(start_color="336B24", end_color="336B24", fill_type="solid")
 _COST_FILL = PatternFill(start_color="3F4A57", end_color="3F4A57", fill_type="solid")
@@ -82,8 +82,8 @@ def build_payroll_template() -> bytes:
          "names exactly as written.", _NOTE_FONT),
         ("Grey headers are optional: Hire Date (Inhouse) enables tenure protection, Manpower "
          "Performance (1-5, Inhouse) enables high-performer protection, Sponser (the supplier) links "
-         "each outsourced worker to the BU configuration's Suppliers sheet and sets the default "
-         "insurance cost, and Insurance Company links to its Insurers sheet.", _NOTE_FONT),
+         "each outsourced worker to the BU configuration's Suppliers sheet, which sets its "
+         "insurance and can set its service charge.", _NOTE_FONT),
         ("Nationality counts as Saudi when it says Saudi, Saudi Arabian, Saudi Arabia, KSA or "
          "K.S.A (or \u0633\u0639\u0648\u062f\u064a in Arabic).", _NOTE_FONT),
         ("", None),

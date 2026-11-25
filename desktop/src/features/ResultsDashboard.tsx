@@ -118,7 +118,6 @@ const auditColumns: ColumnDef[] = [
   { key: "Risk-Adjusted Effective Count", label: "Effective Count" },
   { key: "Risk-Adjusted Minimum Met" },
   { key: "Strict In-House Minimum Met" },
-  { key: "Saudi Floor Met" },
   { key: "Tenure Floor Met" },
   { key: "Profession Saudization Met" },
 ];

@@ -6,9 +6,9 @@ export function missingCostColumnCount(checks?: CostColumnChecks): number {
 
 const INSURANCE_NOTES: Record<string, string> = {
   empty:
-    "The Insurance column has no amounts, so each outsourced worker gets the supplier's default insurance (38-50 SAR a month).",
+    "The Insurance column has no amounts, so each outsourced worker's insurance comes from the BU configuration (Suppliers sheet, else the default supplier insurance).",
   missing:
-    "There is no insurance column, so each outsourced worker gets the supplier's default insurance (38-50 SAR a month).",
+    "There is no insurance column, so each outsourced worker's insurance comes from the BU configuration (Suppliers sheet, else the default supplier insurance).",
 };
 
 /**
@@ -23,16 +23,17 @@ export function CostColumnsCheck({ checks }: { checks?: CostColumnChecks }) {
     ["Outsourced", checks.subcontractor?.missing ?? []],
   ];
   const missing = missingCostColumnCount(checks);
-  // Newer engines count the workers left on the supplier default (the Suppliers / Insurers
-  // sheets can supply insurance even when the payroll column is empty).
+  // Newer engines count the workers left on the default supplier insurance (the Suppliers
+  // sheet can supply insurance even when the payroll column is empty).
   const defaulted = checks.subcontractor?.insurance_defaulted;
+  const defaultInsurance = checks.subcontractor?.default_insurance ?? 38;
   const insuranceNote =
     defaulted === undefined
       ? checks.subcontractor?.insurance
         ? INSURANCE_NOTES[checks.subcontractor.insurance]
         : undefined
       : defaulted > 0
-        ? `${defaulted} outsourced worker${defaulted === 1 ? " has" : "s have"} no insurance amount in the payroll or the BU configuration's Suppliers / Insurers sheets, so the tool's standard figure for their supplier applies (38-50 SAR a month).`
+        ? `${defaulted} outsourced worker${defaulted === 1 ? " has" : "s have"} no insurance amount in the payroll or the BU configuration's Suppliers sheet, so the default supplier insurance applies (SAR ${defaultInsurance} a month, set in the configuration's Cost Assumptions).`
         : undefined;
 
   return (

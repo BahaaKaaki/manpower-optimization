@@ -23,10 +23,14 @@ class InsuranceHeaderTests(unittest.TestCase):
     def test_insurance_column_value_is_used(self):
         self.assertEqual(self._cost(Insurance=120), 2000 + 120 + 100)
 
-    def test_blank_or_zero_insurance_falls_back_to_the_supplier_default(self):
+    def test_blank_zero_or_class_insurance_falls_back_to_the_default(self):
+        from manpower_app.costs import outsource_insurance
+
         self.assertEqual(self._cost(Insurance=None), 2000 + 38 + 100)
         self.assertEqual(self._cost(Insurance=0), 2000 + 38 + 100)
-        self.assertEqual(self._cost(Insurance=0, Sponser="Arco"), 2000 + 50 + 100)
+        # No supplier gets a figure from the code: supplier amounts live in the configuration.
+        self.assertEqual(self._cost(Insurance=0, Sponser="Arco"), 2000 + 38 + 100)
+        self.assertEqual(outsource_insurance(pd.Series({"Insurance": "C"}), default_insurance=45), 45)
 
     def test_older_header_names_still_work(self):
         self.assertEqual(self._cost(**{"Insurance Costs": 75}), 2000 + 75 + 100)

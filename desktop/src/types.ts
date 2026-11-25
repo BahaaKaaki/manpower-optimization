@@ -39,10 +39,6 @@ export type OptimizationMode = "current" | "target";
 export type Settings = {
   enforce_saudization: boolean;
   saudization_rate: number;
-  can_reduce_current_saudi: boolean;
-  // Dynamic Saudi protection 0.0–1.0 (overrides can_reduce_current_saudi when set).
-  // 1.0 = protect all current Saudis; 0.0 = allow full reduction; in between = partial.
-  protect_current_saudi_percent: number | null;
   risk_factor: number;
   negotiated_rates: boolean;
   negotiated_insurance_cost: number;
@@ -98,9 +94,10 @@ export type CostColumnCheck = {
   missing: string[];
   // Subcontractor only: where insurance comes from.
   insurance?: "column" | "empty" | "missing";
-  // Outsourced workers whose insurance fell back to the supplier default (no amount in their
-  // row or in the Suppliers / Insurers sheets).
+  // Outsourced workers whose insurance fell back to the configuration's default supplier
+  // insurance (no amount in their row or in the Suppliers sheet), and that default (SAR).
   insurance_defaulted?: number;
+  default_insurance?: number;
 };
 
 export type CostColumnChecks = {
@@ -110,7 +107,7 @@ export type CostColumnChecks = {
 
 export type InfeasibilityReason = { family: string | null; message: string };
 
-// Suppliers / Insurers sheets of the BU configuration, as applied to the uploaded payroll.
+// Suppliers sheet of the BU configuration, as applied to the uploaded payroll.
 export type SupplierRow = {
   supplier: string;
   workers: number;
@@ -123,12 +120,10 @@ export type SupplierRow = {
 
 export type SupplierSummaryData = {
   has_suppliers_sheet: boolean;
-  has_insurers_sheet: boolean;
   suppliers: SupplierRow[];
   unlisted_suppliers: string[];
   unused_suppliers: string[];
-  unlisted_insurers: string[];
-  unused_insurers: string[];
+  default_insurance?: number;
   warnings: string[];
 };
 
@@ -245,13 +240,15 @@ export type BUConfiguration = {
   // Cost assumptions (back to BU layer this MR)
   saudi_cost_premium: number | null;
   outsource_cost_discount: number | null;
+  // Monthly insurance per outsourced worker (SAR) when neither the Suppliers sheet nor the
+  // payroll row gives an amount. Missing/null = 38.
+  default_supplier_insurance?: number | null;
   // "Saudization by Family" sheet: families that get a Saudization field on the Inputs
   // screen, in order, with their starting minimum. Missing/null = the default three.
   saudization_families?: SaudizationFamily[] | null;
-  // "Suppliers" and "Insurers" sheets: terms per supplier / insurance company (monthly SAR per
-  // worker, risk 0-1). Empty = each outsourced worker's own payroll row applies.
+  // "Suppliers" sheet: terms per supplier (monthly SAR per worker, risk 0-1). A blank term =
+  // each outsourced worker's own payroll row applies.
   suppliers?: SupplierTermsRow[];
-  insurers?: InsurerRow[];
 };
 
 export type SaudizationFamily = { family: string; rate: number };
@@ -263,8 +260,6 @@ export type SupplierTermsRow = {
   risk: number | null;
   contract_end: string | null;
 };
-
-export type InsurerRow = { insurer: string; insurance: number };
 
 export type DetailTab = "insights" | "families" | "target" | "audit";
 

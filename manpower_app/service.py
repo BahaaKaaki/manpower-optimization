@@ -39,7 +39,12 @@ from manpower_app.optimization import (
     solve_optimization,
 )
 from manpower_app.payroll_schema import check_cost_columns
-from manpower_app.suppliers import SupplierBook, apply_supplier_terms, summarize_suppliers
+from manpower_app.suppliers import (
+    DEFAULT_INSURANCE_SOURCE,
+    SupplierBook,
+    apply_supplier_terms,
+    summarize_suppliers,
+)
 from manpower_app.pipeline import read_manpower_workbook
 from manpower_app.ratios import (
     build_current_ratio_display,
@@ -104,7 +109,7 @@ class ProcessedWorkbook:
     # Standard cost columns the payroll lacks (they count as 0), per sheet:
     # {"inhouse": {"expected": n, "missing": [...]}, "subcontractor": {..., "insurance": ...}}
     cost_columns: dict[str, dict[str, Any]] = field(default_factory=dict)
-    # Suppliers / Insurers sheets: per-supplier workers and terms, mismatches, warnings.
+    # Suppliers sheet: per-supplier workers and terms, mismatches, warnings.
     suppliers: dict[str, Any] = field(default_factory=dict)
     # Rows left out because their Location / Working in or Profession is blank, per sheet.
     incomplete_rows: dict[str, int] = field(default_factory=lambda: {"inhouse": 0, "subcontractor": 0})
@@ -114,11 +119,6 @@ class ProcessedWorkbook:
 class OptimizationSettings:
     enforce_saudization: bool = True
     saudization_rate: float = 0.30
-    can_reduce_current_saudi: bool = False
-    # Dynamic Saudi protection (0.0–1.0). When set, overrides the boolean above and
-    # protects that fraction of current Saudis per family. 1.0 = today's "Protect on";
-    # 0.0 = today's "Protect off"; anything in between is partial protection.
-    protect_current_saudi_percent: float | None = None
     risk_factor: float = 0.25
     negotiated_rates: bool = False
     negotiated_insurance_cost: float = 0.0
@@ -513,7 +513,7 @@ def process_workbook(
     activity-profession -> family routing specific to its operations. Each is layered
     ON TOP of the hardcoded defaults; missing entries fall back to defaults.
 
-    `supplier_book`: the BU configuration's Suppliers / Insurers terms. None = every
+    `supplier_book`: the BU configuration's Suppliers terms. None = every
     outsourced worker's amounts come from their own row (or the supplier default insurance).
     """
     custom_families = custom_families or []
@@ -757,8 +757,8 @@ def process_workbook(
         ),
         axis=1,
     )
-    # Insurance and supplier service charge per worker: from the BU configuration's Suppliers /
-    # Insurers sheets when filled, else from the worker's row.
+    # Insurance and supplier service charge per worker: from the BU configuration's Suppliers
+    # sheet when filled, else from the worker's row, else (insurance) the default insurance.
     supplier_book = supplier_book or SupplierBook()
     subcontractor_df = apply_supplier_terms(subcontractor_df, supplier_book, service_fee_column)
     subcontractor_df["Cost_Per_Employee"] = (
@@ -987,9 +987,10 @@ def process_workbook(
             "inhouse": check_cost_columns(inhouse_df, "inhouse"),
             "subcontractor": {
                 **check_cost_columns(subcontractor_df, "subcontractor"),
-                # Workers whose insurance fell back to the supplier default: no amount in their
-                # row or in the Suppliers / Insurers sheets.
+                # Workers whose insurance fell back to the configuration's default insurance:
+                # no amount in their row or in the Suppliers sheet.
                 "insurance_defaulted": _count_default_insurance(subcontractor_df),
+                "default_insurance": supplier_book.default_insurance,
             },
         },
         suppliers=summarize_suppliers(subcontractor_df, supplier_book),
@@ -1000,7 +1001,7 @@ def process_workbook(
 def _count_default_insurance(subcontractor_df: pd.DataFrame) -> int:
     if subcontractor_df.empty or "Insurance_Source" not in subcontractor_df.columns:
         return 0
-    return int((subcontractor_df["Insurance_Source"] == "Supplier default").sum())
+    return int((subcontractor_df["Insurance_Source"] == DEFAULT_INSURANCE_SOURCE).sum())
 
 
 def prepare_model_data(
@@ -1353,10 +1354,8 @@ def prepare_model_data(
     solver_rules = dict(
         enforce_saudization=settings.enforce_saudization,
         saudization_rate=settings.saudization_rate if settings.enforce_saudization else 0.0,
-        can_reduce_current_saudi=settings.can_reduce_current_saudi,
         tenure_constraint_active=tenure_constraint_active,
         profession_saudization_rates=profession_saudization_rates,
-        protect_current_saudi_percent=settings.protect_current_saudi_percent,
     )
     data, optimized_payroll, optimization_status = solve_optimization(data, **solver_rules)
     is_target_mode = settings.optimization_mode == "target"
@@ -1637,15 +1636,6 @@ def _premium_percent(settings: OptimizationSettings) -> float:
     return max(0.0, premium - 1.0) * 100
 
 
-def _saudi_protection_label(settings: OptimizationSettings) -> str:
-    """How much of today's Saudi headcount the run kept, in words."""
-    percent = settings.protect_current_saudi_percent
-    if percent is None:
-        return "Off" if settings.can_reduce_current_saudi else "100% of today's Saudis"
-    percent = safe_numeric(percent)
-    return "Off" if percent <= 0 else f"{percent * 100:.0f}% of today's Saudis"
-
-
 def build_summary_data(
     payroll_results: dict[str, Any],
     metadata: dict[str, Any],
@@ -1685,7 +1675,6 @@ def build_summary_data(
     rows += [
         ("Optimization Status", payroll_results["optimization_status"]),
         ("Outsourced Cost Type", FINAL_SCENARIO_LABEL),
-        ("Protect Current Saudis", _saudi_protection_label(settings)),
         ("Saudization Enforced", "Yes" if settings.enforce_saudization else "No"),
         ("Risk Factor", f"{settings.risk_factor:.2f}"),
         ("Tenure Constraint Active", "Yes" if metadata["tenure_constraint_active"] else "No"),
@@ -1759,7 +1748,6 @@ def build_optimization_audit(
         inhouse = saudi + non_saudi
         total = int(safe_numeric(row.get("Current Headcount")))
         minimum = int(safe_numeric(row.get("Minimum Headcount Needed")))
-        current_saudi = int(safe_numeric(row.get("Current Total In-house Saudi")))
         tenured_saudi = int(safe_numeric(row.get("Tenured Saudi In-House")))
         tenured_non_saudi = int(safe_numeric(row.get("Tenured Non-Saudi In-House")))
         risk_factor = safe_numeric(row.get("Risk Factor", settings.risk_factor))
@@ -1796,8 +1784,6 @@ def build_optimization_audit(
             "Outsourced v1 Cap": outsourced_v1_cap,
             "Outsource Cap": outsource_cap,
             "Outsource Cap Met": outsourced <= outsource_cap,
-            "Current Saudi Floor": current_saudi,
-            "Saudi Floor Met": saudi >= current_saudi if not settings.can_reduce_current_saudi else True,
             "Tenured Saudi Floor": tenured_saudi if settings.protect_tenured_inhouse else 0,
             "Tenured Non-Saudi Floor": tenured_non_saudi if settings.protect_tenured_inhouse else 0,
             "Tenure Floor Met": (

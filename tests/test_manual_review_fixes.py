@@ -98,12 +98,11 @@ class IncompleteRowTests(unittest.TestCase):
 
 
 class SummarySheetTests(unittest.TestCase):
-    def test_summary_carries_mode_payroll_savings_and_saudi_protection(self):
+    def test_summary_carries_mode_payroll_and_savings(self):
         processed = process_workbook(io.BytesIO(_cutters()), job_family_mapping_overrides=STONE_CUTTING)
         settings = OptimizationSettings(
             enforce_saudization=False,
             outsourceability_overrides={"Stone Cutting": "Fully Outsourceable"},
-            protect_current_saudi_percent=0.5,
         )
         payload = run_optimization(processed, settings)
         sheet = openpyxl.load_workbook(io.BytesIO(payload["export_bytes"]))["Summary"]
@@ -119,7 +118,7 @@ class SummarySheetTests(unittest.TestCase):
             delta=1,
         )
         self.assertGreater(amount("Monthly Savings (SAR)"), 0)
-        self.assertEqual(rows["Protect Current Saudis"], "50% of today's Saudis")
+        self.assertNotIn("Protect Current Saudis", rows)
         self.assertNotIn("Can Reduce Saudi", rows)
 
     def test_target_mode_has_no_savings_rows(self):
@@ -135,11 +134,10 @@ class SummarySheetTests(unittest.TestCase):
         summary = build_summary_data(
             results,
             {"tenure_constraint_active": False, "current_payroll_cost": 0},
-            OptimizationSettings(optimization_mode="target", protect_current_saudi_percent=0),
+            OptimizationSettings(optimization_mode="target"),
         )
         values = dict(zip(summary["Metric"], summary["Value"]))
         self.assertEqual(values["Optimization Mode"], "Target Manpower Plan")
-        self.assertEqual(values["Protect Current Saudis"], "Off")
         self.assertNotIn("Monthly Savings (SAR)", values)
 
 
@@ -149,8 +147,7 @@ class InsuranceDefaultTests(unittest.TestCase):
 
         plain = process_workbook(io.BytesIO(supplier_payroll()))
         self.assertEqual(plain.cost_columns["subcontractor"]["insurance_defaulted"], 20)
-        # Ewan's workers are insured with Bupa (the configuration's Insurers sheet); Arco has no
-        # insurance anywhere.
+        # Ewan's insurance is in the configuration's Suppliers sheet; Arco has no amount anywhere.
         with_sheets = process_workbook(io.BytesIO(supplier_payroll()), supplier_book=_config().supplier_book())
         self.assertEqual(with_sheets.cost_columns["subcontractor"]["insurance_defaulted"], 10)
 

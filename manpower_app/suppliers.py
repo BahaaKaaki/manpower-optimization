@@ -1,27 +1,25 @@
-"""Supplier and insurer terms from the BU configuration's Suppliers and Insurers sheets.
+"""Supplier terms from the BU configuration's Suppliers sheet.
 
 The client's idea (meeting notes, backlog item N): instead of editing every worker row,
-list each manpower supplier once with its terms, and each insurance company once with its
-rate. They live in the BU configuration (they change rarely, like the rest of it), not in
-the monthly payroll export. The payroll's Subcontractor sheet links a worker to them through
-its supplier column
-(``Sponser`` in CPC's ERP; ``Sponsor`` / ``Supplier`` / ``Agency`` also work) and an
-optional ``Insurance Company`` column.
+list each manpower supplier once with its terms. They live in the BU configuration (they
+change rarely, like the rest of it), not in the monthly payroll export. The payroll's
+Subcontractor sheet links a worker to them through its supplier column (``Sponser`` in CPC's
+ERP; ``Sponsor`` / ``Supplier`` / ``Agency`` also work).
 
 * **Suppliers** sheet: Supplier | Service Charge | Insurance | Risk | Contract End
   (monthly SAR per worker; Risk as 20% / 0.2 / 20).
-* **Insurers** sheet: Insurance Company | Insurance (monthly SAR per worker).
 
 A filled cell wins over the worker's own row, so changing a supplier's charge is one cell.
 Precedence per outsourced worker:
 
 * service charge: Suppliers sheet -> the row's service fee column -> 0;
-* insurance: Insurers sheet (by the row's insurance company) -> Suppliers sheet -> the
-  row's insurance column -> the supplier default (38 / 46 / 50 SAR).
+* insurance: Suppliers sheet -> the row's insurance column (when it holds an amount) -> the
+  configuration's Default supplier insurance (38 SAR unless the BU sets another figure).
 
-Without these sheets nothing changes. Problems in a sheet (unreadable numbers, duplicate
-rows with different terms) are reported when the configuration is imported, and the import
-is refused until they are fixed.
+Nothing about suppliers is hidden in code: MGIC's configuration starts with its five
+suppliers and their insurance, and CPC can change or extend them. Problems in the sheet
+(unreadable numbers, duplicate rows with different terms) are reported when the configuration
+is imported, and the import is refused until they are fixed.
 """
 
 from __future__ import annotations
@@ -32,23 +30,38 @@ from typing import Any
 
 import pandas as pd
 
-from manpower_app.costs import get_insurance_cost
+from manpower_app.costs import DEFAULT_SUPPLIER_INSURANCE
 from manpower_app.payroll_schema import INSURANCE_COLUMN, SERVICE_MARGIN_COLUMN
 from manpower_app.utils import find_column, get_numeric_from_row, is_blank, normalize_lookup_text, safe_numeric
 
 SUPPLIERS_SHEET = "Suppliers"
-INSURERS_SHEET = "Insurers"
 SUPPLIER_COLUMN_CANDIDATES = ("Sponser", "Sponsor", "Supplier", "Agency", "Manpower Supplier")
-INSURER_COLUMN_CANDIDATES = ("Insurance Company", "Insurer", "Insurance Provider")
 SUPPLIER_SHEET_COLUMNS = ("Supplier", "Service Charge", "Insurance", "Risk", "Contract End")
-INSURER_SHEET_COLUMNS = ("Insurance Company", "Insurance")
+
+# MGIC's manpower suppliers as CPC's payroll names them (Sponser column), largest first, with
+# the monthly insurance per worker agreed with the consultants. They seed MGIC's configuration
+# (Suppliers sheet), where CPC can change the figures or add suppliers.
+MGIC_SUPPLIERS: tuple[tuple[str, float], ...] = (
+    ("SAED AZKA", 46.0),
+    ("Tatweer", 38.0),
+    ("Ewan", 38.0),
+    ("ARCO", 50.0),
+    ("MAHARA", 38.0),
+)
+
+
+def mgic_supplier_rows() -> list[dict[str, Any]]:
+    """MGIC's starting Suppliers sheet rows: insurance only; the other terms come from the payroll."""
+    return [
+        {"supplier": name, "service_charge": None, "insurance": insurance, "risk": None, "contract_end": None}
+        for name, insurance in MGIC_SUPPLIERS
+    ]
 
 _NAME = ("Supplier", "Sponsor", "Sponser", "Agency", "Name")
 _CHARGE = ("Service Charge", "Service Margin", "Service Fee", "Service Charge (SAR / head / month)")
 _INSURANCE = ("Insurance", "Insurance (SAR / head / month)", "Insurance Cost", "Insurance Rate", "Rate")
 _RISK = ("Risk", "Risk %", "Risk Factor")
 _CONTRACT_END = ("Contract End", "Contract End Date", "Contract Expiry")
-_INSURER_NAME = ("Insurance Company", "Insurer", "Insurance Provider", "Name")
 
 
 @dataclass
@@ -63,10 +76,15 @@ class SupplierTerms:
 @dataclass
 class SupplierBook:
     suppliers: dict[str, SupplierTerms] = field(default_factory=dict)  # by normalized name
-    insurers: dict[str, tuple[str, float]] = field(default_factory=dict)  # key -> (name, rate)
     warnings: list[str] = field(default_factory=list)
     has_suppliers_sheet: bool = False
-    has_insurers_sheet: bool = False
+    # Insurance for a worker whose supplier has no amount here and whose row has none either.
+    default_insurance: float = DEFAULT_SUPPLIER_INSURANCE
+
+
+def _default_insurance(value: Any) -> float:
+    amount = _number(value)
+    return amount if amount is not None and amount >= 0 else DEFAULT_SUPPLIER_INSURANCE
 
 
 def name_key(value: Any) -> str:
@@ -110,23 +128,21 @@ def _find_sheet(sheet_names: list[str], wanted: str) -> str | None:
     return next((name for name in sheet_names if name.strip().lower() == wanted.lower()), None)
 
 
-def supplier_book_from_frames(suppliers: pd.DataFrame | None, insurers: pd.DataFrame | None) -> SupplierBook:
-    """Read the Suppliers / Insurers sheets of a BU configuration workbook (as DataFrames)."""
+def supplier_book_from_frames(suppliers: pd.DataFrame | None) -> SupplierBook:
+    """Read the Suppliers sheet of a BU configuration workbook (as a DataFrame)."""
     book = SupplierBook()
     if suppliers is not None:
         _parse_suppliers(suppliers.copy(), book)
-    if insurers is not None:
-        _parse_insurers(insurers.copy(), book)
     book.has_suppliers_sheet = bool(book.suppliers)
-    book.has_insurers_sheet = bool(book.insurers)
     return book
 
 
 def supplier_book_from_config(
-    suppliers: list[dict[str, Any]] | None, insurers: list[dict[str, Any]] | None
+    suppliers: list[dict[str, Any]] | None, default_insurance: Any = None
 ) -> SupplierBook:
-    """The supplier book a BU configuration describes (its saved Suppliers / Insurers rows)."""
-    book = SupplierBook()
+    """The supplier book a BU configuration describes: its saved Suppliers rows and its
+    Default supplier insurance (blank = 38)."""
+    book = SupplierBook(default_insurance=_default_insurance(default_insurance))
     for entry in suppliers or []:
         if not isinstance(entry, dict):
             continue
@@ -141,21 +157,13 @@ def supplier_book_from_config(
             contract_end=_date_text(entry.get("contract_end")),
         )
         book.suppliers.setdefault(name_key(name), terms)
-    for entry in insurers or []:
-        if not isinstance(entry, dict):
-            continue
-        name = str(entry.get("insurer") or "").strip()
-        rate = _number(entry.get("insurance"))
-        if name and rate is not None and rate >= 0:
-            book.insurers.setdefault(name_key(name), (name, rate))
     book.has_suppliers_sheet = bool(book.suppliers)
-    book.has_insurers_sheet = bool(book.insurers)
     return book
 
 
-def supplier_book_rows(book: SupplierBook) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(suppliers, insurers) as the plain rows a BU configuration stores."""
-    suppliers = [
+def supplier_book_rows(book: SupplierBook) -> list[dict[str, Any]]:
+    """The suppliers as the plain rows a BU configuration stores."""
+    return [
         {
             "supplier": terms.name,
             "service_charge": terms.service_charge,
@@ -165,8 +173,6 @@ def supplier_book_rows(book: SupplierBook) -> tuple[list[dict[str, Any]], list[d
         }
         for terms in book.suppliers.values()
     ]
-    insurers = [{"insurer": name, "insurance": rate} for name, rate in book.insurers.values()]
-    return suppliers, insurers
 
 
 def _parse_suppliers(df: pd.DataFrame, book: SupplierBook) -> None:
@@ -213,33 +219,16 @@ def _parse_suppliers(df: pd.DataFrame, book: SupplierBook) -> None:
         book.suppliers.setdefault(key, terms)
 
 
-def _parse_insurers(df: pd.DataFrame, book: SupplierBook) -> None:
-    df.columns = [str(column).strip() for column in df.columns]
-    name_column = find_column(df.columns, _INSURER_NAME)
-    rate_column = find_column(df.columns, _INSURANCE)
-    if name_column is None or rate_column is None:
-        book.warnings.append("Insurers sheet: needs Insurance Company and Insurance columns, so it was ignored.")
-        return
-    for _, row in df.iterrows():
-        name = "" if is_blank(row.get(name_column)) else str(row.get(name_column)).strip()
-        if not name or name.startswith("(example)") or is_blank(row.get(rate_column)):
-            continue
-        rate = _number(row.get(rate_column))
-        if rate is None or rate < 0:
-            book.warnings.append(f"Insurers sheet: '{name}' rate isn't a valid amount ('{row.get(rate_column)}'); ignored.")
-            continue
-        book.insurers.setdefault(name_key(name), (name, rate))
+DEFAULT_INSURANCE_SOURCE = "Default insurance"
 
 
 def apply_supplier_terms(sub_df: pd.DataFrame, book: SupplierBook, service_fee_column: str | None) -> pd.DataFrame:
-    """Adds per-worker Supplier, Insurer, Service_Charge_Per_Employee, Insurance_Per_Employee
-    and their sources. Without supplier / insurer sheets this equals the row-based values."""
+    """Adds per-worker Supplier, Service_Charge_Per_Employee, Insurance_Per_Employee and their
+    sources. Without a Suppliers sheet the row's amounts apply, else the default insurance."""
     supplier_column = find_column(sub_df.columns, SUPPLIER_COLUMN_CANDIDATES)
-    insurer_column = find_column(sub_df.columns, INSURER_COLUMN_CANDIDATES)
 
     def per_row(row) -> pd.Series:
         supplier_name = "" if supplier_column is None or is_blank(row.get(supplier_column)) else str(row.get(supplier_column)).strip()
-        insurer_name = "" if insurer_column is None or is_blank(row.get(insurer_column)) else str(row.get(insurer_column)).strip()
         terms = book.suppliers.get(name_key(supplier_name))
         if terms is not None and terms.service_charge is not None:
             charge, charge_source = terms.service_charge, "Suppliers sheet"
@@ -250,20 +239,16 @@ def apply_supplier_terms(sub_df: pd.DataFrame, book: SupplierBook, service_fee_c
                 else get_numeric_from_row(row, SERVICE_MARGIN_COLUMN.candidates)
             )
             charge_source = "Payroll row"
-        insurer = book.insurers.get(name_key(insurer_name))
-        if insurer is not None:
-            insurance, insurance_source = insurer[1], "Insurers sheet"
-        elif terms is not None and terms.insurance is not None:
+        if terms is not None and terms.insurance is not None:
             insurance, insurance_source = terms.insurance, "Suppliers sheet"
         else:
             row_insurance = get_numeric_from_row(row, INSURANCE_COLUMN.candidates)
             if row_insurance > 0:
                 insurance, insurance_source = row_insurance, "Payroll row"
             else:
-                insurance, insurance_source = get_insurance_cost(supplier_name or None), "Supplier default"
+                insurance, insurance_source = book.default_insurance, DEFAULT_INSURANCE_SOURCE
         return pd.Series({
             "Supplier": supplier_name,
-            "Insurer": insurer_name,
             "Service_Charge_Per_Employee": charge,
             "Insurance_Per_Employee": insurance,
             "Service_Charge_Source": charge_source,
@@ -272,7 +257,7 @@ def apply_supplier_terms(sub_df: pd.DataFrame, book: SupplierBook, service_fee_c
         })
 
     if sub_df.empty:
-        for column in ("Supplier", "Insurer", "Service_Charge_Source", "Insurance_Source"):
+        for column in ("Supplier", "Service_Charge_Source", "Insurance_Source"):
             sub_df[column] = pd.Series(dtype="object")
         for column in ("Service_Charge_Per_Employee", "Insurance_Per_Employee", "Supplier_Risk"):
             sub_df[column] = pd.Series(dtype="float64")
@@ -304,20 +289,11 @@ def summarize_suppliers(sub_df: pd.DataFrame, book: SupplierBook) -> dict[str, A
     rows.sort(key=lambda row: -row["workers"])
     unlisted = [row["supplier"] for row in rows if not row["in_sheet"]] if book.has_suppliers_sheet else []
     unused = [terms.name for key, terms in book.suppliers.items() if key not in in_payroll]
-    insurer_keys = set(sub_df["Insurer"].map(name_key)) if "Insurer" in sub_df.columns and not sub_df.empty else set()
-    insurers_unlisted = (
-        sorted({str(name) for name in sub_df["Insurer"] if name and name_key(name) not in book.insurers})
-        if book.has_insurers_sheet and "Insurer" in sub_df.columns and not sub_df.empty
-        else []
-    )
-    unused_insurers = [name for key, (name, _) in book.insurers.items() if key not in insurer_keys]
     return {
         "has_suppliers_sheet": book.has_suppliers_sheet,
-        "has_insurers_sheet": book.has_insurers_sheet,
         "suppliers": rows,
         "unlisted_suppliers": unlisted,
         "unused_suppliers": unused,
-        "unlisted_insurers": insurers_unlisted,
-        "unused_insurers": unused_insurers,
+        "default_insurance": book.default_insurance,
         "warnings": list(book.warnings),
     }
