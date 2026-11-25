@@ -154,15 +154,6 @@ def _default_settings_section() -> list[dict[str, Any]]:
                 "of tenure are protected — they must remain in-house in the optimized headcount."
             ),
         },
-        {
-            "key": "can_reduce_current_saudi",
-            "default": False,
-            "unit": "boolean",
-            "description": (
-                "When False (default), the optimizer must keep at least the current in-house Saudi "
-                "headcount per family. When True, the Saudi count can drop below the current level."
-            ),
-        },
     ]
 
 
@@ -209,13 +200,15 @@ def _cost_assumptions_section() -> list[dict[str, Any]]:
             "implemented_in": "manpower_app/service.py (Service_Fee_Negotiated)",
         },
         {
-            "name": "Default sponsor insurance fallback",
-            "value": "Mapped per sponsor: ewan/mahara/tatweer = 38 SAR, saed azka = 46 SAR, arco = 50 SAR, others = 38 SAR",
+            "name": "Outsourced insurance",
+            "value": "Suppliers sheet amount, else the payroll row's amount, else the default supplier insurance (38 SAR)",
             "description": (
-                "If the workbook does not explicitly set 'Insurance Costs' for an outsourced row, "
-                "the tool assigns a default monthly insurance amount based on the 'Sponser' value."
+                "Each outsourced worker's monthly insurance comes from the BU configuration's "
+                "Suppliers sheet (matched on the payroll's Sponser column). When the supplier has no "
+                "amount there and the payroll row has none either (for example it shows an insurance "
+                "class), the configuration's Default supplier insurance applies."
             ),
-            "implemented_in": "manpower_app/costs.py:get_insurance_cost",
+            "implemented_in": "manpower_app/suppliers.py:apply_supplier_terms",
         },
         {
             "name": "Fallback in-house cost when no in-house exist",

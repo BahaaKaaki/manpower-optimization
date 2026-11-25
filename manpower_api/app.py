@@ -144,10 +144,6 @@ class OptimizationSettingsRequest(BaseModel):
     bu_code: str | None = Field(default=None, max_length=60)
     enforce_saudization: bool = True
     saudization_rate: float = Field(default=0.30, ge=0, le=1)
-    can_reduce_current_saudi: bool = False
-    # Dynamic Saudi protection (0.0–1.0). When provided, it overrides the legacy
-    # `can_reduce_current_saudi` boolean and protects that fraction per family.
-    protect_current_saudi_percent: float | None = Field(default=None, ge=0, le=1)
     risk_factor: float = Field(default=0.25, ge=0, le=1)
     negotiated_rates: bool = False
     negotiated_insurance_cost: float = 0.0
@@ -220,7 +216,7 @@ class AppStore:
     model_metadata: dict[str, Any] | None = None
     target_split = None
     optimization_payload: dict[str, Any] | None = None
-    # The supplier / insurer terms the payroll on screen was read with (from the BU configuration).
+    # The supplier terms the payroll on screen was read with (from the BU configuration).
     supplier_book = None
 
 
@@ -373,7 +369,9 @@ def assumption_defaults() -> dict[str, Any]:
     """Per-BU Configuration seeds. The desktop Configuration panel calls this once on
     load to render the *default* outsourceability, ratio, and driver values; the user's
     saved overrides per BU are then layered on top of these defaults in the UI."""
+    from manpower_app.costs import DEFAULT_SUPPLIER_INSURANCE
     from manpower_app.rules import MAXIMUM_RATIO_RULES, OUTSOURCEABILITY_RULES
+    from manpower_app.suppliers import mgic_supplier_rows
 
     driver_defaults: dict[str, list[dict[str, str]]] = {
         "Quarries Foreman": [
@@ -419,6 +417,9 @@ def assumption_defaults() -> dict[str, Any]:
         "profession_mapping": dict(sorted(PROFESSION_MAPPING.items())),
         "activity_mapping": dict(sorted(ACTIVITY_MAPPING.items())),
         "job_family_mapping": dict(sorted(JOB_FAMILY_MAPPING.items())),
+        # MGIC's suppliers with their insurance, and the default for any other supplier.
+        "suppliers": mgic_supplier_rows(),
+        "default_supplier_insurance": DEFAULT_SUPPLIER_INSURANCE,
     }
 
 
@@ -497,7 +498,7 @@ def _build_upload_response(processed: ProcessedWorkbook, filename: str | None) -
         "extra_cost_columns": processed.extra_cost_columns,
         # Standard cost columns this payroll lacks (they count as 0) + the insurance source.
         "cost_columns": processed.cost_columns,
-        # Suppliers / Insurers sheets: per-supplier workers and terms, mismatches, warnings.
+        # Suppliers sheet: per-supplier workers and terms, mismatches, warnings.
         "suppliers": processed.suppliers,
         # Rows left out because their Location / Working in or Profession is blank.
         "incomplete_rows": processed.incomplete_rows,

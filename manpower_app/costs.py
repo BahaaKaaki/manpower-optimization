@@ -72,22 +72,17 @@ def summarize_extra_cost_columns(df: pd.DataFrame, extra_cost_columns: Sequence)
     return summary
 
 
-def get_insurance_cost(sponsor):
-    sponsor = normalize_lookup_text(sponsor)
-    if sponsor in ["ewan", "mahara", "tatweer"]:
-        return 38
-    if sponsor == "saed azka":
-        return 46
-    if sponsor == "arco":
-        return 50
-    return 38
+# Monthly insurance per outsourced worker (SAR) when neither the BU configuration's
+# Suppliers sheet nor the payroll row gives an amount. Each BU can change it in its
+# configuration (Cost Assumptions > Default supplier insurance).
+DEFAULT_SUPPLIER_INSURANCE = 38.0
 
 
-def outsource_insurance(row) -> float:
-    """Monthly insurance for one outsourced worker: the payroll's own amount, or the supplier
-    default when the column is missing, blank or 0. ("Insurance" is the header in CPC's ERP.)"""
+def outsource_insurance(row, default_insurance: float = DEFAULT_SUPPLIER_INSURANCE) -> float:
+    """Monthly insurance for one outsourced worker: the payroll's own amount, or the default
+    when the column is missing, blank or 0. ("Insurance" is the header in CPC's ERP.)"""
     insurance_cost = get_numeric_from_row(row, INSURANCE_COLUMN.candidates)
-    return insurance_cost if insurance_cost > 0 else get_insurance_cost(row.get("Sponser"))
+    return insurance_cost if insurance_cost > 0 else default_insurance
 
 
 def outsource_service_margin(row, service_fee_column=None) -> float:

@@ -304,7 +304,7 @@ class FamilySaudizationEngineTests(unittest.TestCase):
         cls.processed = process_workbook(io.BytesIO(_payroll_bytes(engineer_saudis=2, draftsmen=6)))
 
     def _run(self, **settings):
-        defaults = dict(enforce_saudization=False, protect_current_saudi_percent=1.0)
+        defaults = dict(enforce_saudization=False)
         defaults.update(settings)
         payload = run_optimization(self.processed, OptimizationSettings(**defaults))
         data = payload["data"].set_index("Job Family")
@@ -318,7 +318,8 @@ class FamilySaudizationEngineTests(unittest.TestCase):
         _, data = self._run(family_saudization_rates={"Engineer": 0.6})
         self.assertEqual(int(data.loc["Engineer", "Optimized In-house Saudi"]), 6)
         _, data = self._run(family_saudization_rates={})
-        self.assertEqual(int(data.loc["Engineer", "Optimized In-house Saudi"]), 2)  # only the protection floor
+        # No minimum and today's Saudis aren't protected, so none have to stay (they cost more).
+        self.assertEqual(int(data.loc["Engineer", "Optimized In-house Saudi"]), 0)
 
     def test_any_family_can_get_a_minimum(self):
         # Draftsman had no Saudization field before; 6 non-Saudi draftsmen, not outsourceable.

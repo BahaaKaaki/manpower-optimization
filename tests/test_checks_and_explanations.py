@@ -117,14 +117,30 @@ class InfeasibilityExplanationTests(unittest.TestCase):
         reasons = metadata["infeasibility_reasons"]
         self.assertEqual([reason["family"] for reason in reasons], ["Draftsman"])
         self.assertIn("100% Saudi minimum", reasons[0]["message"])
-        self.assertIn("6 non-Saudis are protected", reasons[0]["message"])
+        self.assertIn("6 non-Saudis are kept in-house by tenure protection", reasons[0]["message"])
+        self.assertIn("turn off tenure protection", reasons[0]["message"])
         metrics = dict(zip(payload["summary_data"]["Metric"], payload["summary_data"]["Value"]))
         self.assertIn("Draftsman", metrics["Rules Not Met"])
 
     def test_a_partial_family_minimum_says_how_many_saudis_it_needs(self):
         reasons = self._run(family_saudization_rates={"Draftsman": 0.5})["metadata"]["infeasibility_reasons"]
         self.assertEqual(len(reasons), 1)
-        self.assertIn("50% Saudi minimum next to 6 protected non-Saudis needs 6 Saudis", reasons[0]["message"])
+        self.assertIn(
+            "6 non-Saudis are kept in-house by tenure protection, so a 50% Saudi minimum needs 6 Saudis",
+            reasons[0]["message"],
+        )
+
+    def test_the_message_names_high_performer_protection_and_counts_one_person(self):
+        from manpower_app.optimization import FamilyBounds, _explain_family
+
+        geologist = FamilyBounds(
+            family="Geologist", total=4, max_outsourced=0, saudi_lb=0, saudi_ub=None,
+            non_saudi_lb=1, non_saudi_ub=None, minimum_inhouse=4, risk=0.25, family_rate=1.0,
+            non_saudi_kept_by="high-performer protection",
+        )
+        message = _explain_family(geologist)
+        self.assertIn("but 1 non-Saudi is kept in-house by high-performer protection", message)
+        self.assertIn("turn off high-performer protection", message)
 
     def test_an_unreachable_overall_rate_reports_the_best_possible(self):
         payload = self._run(enforce_saudization=True, saudization_rate=0.95)

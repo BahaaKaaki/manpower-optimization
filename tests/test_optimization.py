@@ -42,7 +42,6 @@ class OptimizationLPTests(unittest.TestCase):
             data,
             enforce_saudization=True,
             saudization_rate=0.0,
-            can_reduce_current_saudi=True,
             tenure_constraint_active=False,
             profession_saudization_rates={},
         )
@@ -67,19 +66,19 @@ class OptimizationLPTests(unittest.TestCase):
         self.assertEqual(int(row[OUTSOURCED_COLUMN]), 40)
         self.assertEqual(int(row[IN_HOUSE_NON_SAUDI_COLUMN] + row[IN_HOUSE_SAUDI_COLUMN]), 60)
 
-    def test_current_saudi_floor_is_enforced_when_reduction_is_disabled(self):
+    def test_current_saudis_are_not_a_floor(self):
+        # Today's Saudis are not protected: with Saudization at 0 none have to stay.
         data = pd.DataFrame([base_row(**{"Current Total In-house Saudi": 5})])
         solved, _, status = solve_optimization(
             data,
             enforce_saudization=True,
             saudization_rate=0.0,
-            can_reduce_current_saudi=False,
             tenure_constraint_active=False,
             profession_saudization_rates={},
         )
 
         self.assertEqual(status, "Optimal")
-        self.assertGreaterEqual(int(solved.iloc[0][IN_HOUSE_SAUDI_COLUMN]), 5)
+        self.assertEqual(int(solved.iloc[0][IN_HOUSE_SAUDI_COLUMN]), 0)
 
     def test_engineer_family_is_locked_in_house(self):
         # Engineer is "Not Outsourceable": max_outsourced = 0 regardless of cost,
@@ -220,14 +219,20 @@ WORKBOOK = _real_payroll_path()
 @unittest.skipUnless(WORKBOOK.exists(), "comparison workbook is not available on this machine")
 class WorkbookRegressionTests(unittest.TestCase):
     def test_default_workbook_matches_pinned_savings_baseline(self):
-        processed = process_workbook(str(WORKBOOK))
+        from manpower_app.suppliers import mgic_supplier_rows, supplier_book_from_config
+
+        # MGIC's configuration: its five suppliers with their insurance, default 38.
+        book = supplier_book_from_config(mgic_supplier_rows(), 38)
+        processed = process_workbook(str(WORKBOOK), supplier_book=book)
         # The historical baseline, pinned at the old 10% Saudi premium so engine changes show up.
         payload = run_optimization(processed, OptimizationSettings(saudi_cost_premium=1.10))
 
         self.assertEqual(payload["metadata"]["optimization_status"], "Optimal")
-        # Pinned after cap_outsourced_at_inhouse (batch 2 / Scenario 1 fix).
-        self.assertAlmostEqual(payload["metadata"]["optimized_savings"], 0.013776002841513741, places=9)
-        self.assertEqual(int(payload["results"]["total_outsourced_final"]), 7952)
+        # Pinned when today's Saudis stopped being protected (2026-11-25): Saudization lands on
+        # the 30% minimum. Before, with every current Saudi kept: 0.013776002841513741 / 7952.
+        self.assertAlmostEqual(payload["metadata"]["optimized_savings"], 0.022859235487197416, places=9)
+        self.assertEqual(int(payload["results"]["total_outsourced_final"]), 8113)
+        self.assertAlmostEqual(float(payload["results"]["saudization_achieved"]), 30.04, places=1)
         self.assertFalse(payload["audit"]["Risk-Adjusted Minimum Met"].eq(False).any())
 
 
@@ -324,7 +329,6 @@ class Tier5IntegrationTests(unittest.TestCase):
         settings = OptimizationSettings(
             optimization_mode="target",
             target_headcounts={"Factory Operator": 9},  # baseline is 3 (2 inhouse + 1 sub)
-            can_reduce_current_saudi=True,  # avoid Saudi floor making the LP infeasible
         )
         payload = run_optimization(processed, settings)
         rows = payload["data"]
@@ -364,7 +368,6 @@ class Tier5IntegrationTests(unittest.TestCase):
             optimization_mode="target",
             target_headcounts={"Drone Pilot": 5},
             custom_families=[new_family],
-            can_reduce_current_saudi=True,
         )
         payload = run_optimization(processed, settings)
         rows = payload["data"]
@@ -441,7 +444,6 @@ class DebuggingScenarioTests(unittest.TestCase):
             data,
             enforce_saudization=False,
             saudization_rate=0.0,
-            can_reduce_current_saudi=True,
             tenure_constraint_active=False,
             profession_saudization_rates={},
         )
@@ -463,7 +465,7 @@ class DebuggingScenarioTests(unittest.TestCase):
 
         contents = self._make_workbook_bytes()
         processed = process_workbook(io.BytesIO(contents))
-        settings = OptimizationSettings(risk_factor=0.0, can_reduce_current_saudi=True)
+        settings = OptimizationSettings(risk_factor=0.0)
         payload = run_optimization(processed, settings)
         self.assertEqual(payload["metadata"]["optimization_status"], "Optimal")
 
@@ -505,7 +507,6 @@ class DebuggingScenarioTests(unittest.TestCase):
             enforce_saudization=True,
             saudization_rate=0.0,
             management_saudization_rate=1.0,
-            can_reduce_current_saudi=True,
         )
         payload = run_optimization(processed, settings)
         rows = payload["data"]
@@ -538,7 +539,7 @@ class DebuggingScenarioTests(unittest.TestCase):
 
         contents = self._make_workbook_bytes(outsourced_more_expensive_than_inhouse=True)
         processed = process_workbook(io.BytesIO(contents))
-        settings = OptimizationSettings(can_reduce_current_saudi=True)
+        settings = OptimizationSettings()
         data, _ = prepare_model_data(processed, settings)
         op_row = data[data["Job Family"] == "Factory Operator"].iloc[0]
         # After cap: outsourced unit cost must not exceed in-house non-Saudi unit cost.
@@ -562,7 +563,6 @@ class DebuggingScenarioTests(unittest.TestCase):
             negotiated_rates=True,
             negotiated_insurance_cost=2000.0,
             negotiated_service_margin=20000.0,
-            can_reduce_current_saudi=True,
         )
         data, _ = prepare_model_data(processed, settings)
         op_row = data[data["Job Family"] == "Factory Operator"].iloc[0]
@@ -596,7 +596,6 @@ class DebuggingScenarioTests(unittest.TestCase):
             negotiated_insurance_cost=2000.0,
             negotiated_service_margin=20000.0,
             custom_families=[new_family],
-            can_reduce_current_saudi=True,
         )
         data, _ = prepare_model_data(processed, settings)
         drone_row = data[data["Job Family"] == "Drone Pilot"].iloc[0]
@@ -608,56 +607,38 @@ class DebuggingScenarioTests(unittest.TestCase):
         )
 
 
-class DynamicSaudiProtectionTests(unittest.TestCase):
-    """Bug E1: protect_current_saudi_percent replaces the binary can_reduce_current_saudi.
-    When the percentage is supplied, the LP floors current Saudis at round(current * pct)."""
+class NoSaudiProtectionTests(unittest.TestCase):
+    """Today's Saudis are not protected (consultants, 2026-11-25): families that must stay
+    Saudi get a family minimum instead. With Saudis dearer than non-Saudis the LP keeps only
+    the Saudis the Saudization minimums need."""
 
-    def test_full_protection_matches_legacy_bool_false(self):
-        # protect=1.0 should behave like can_reduce_current_saudi=False (legacy "protect all").
-        row = base_row(**{"Current Total In-house Saudi": 30})
-        data = pd.DataFrame([row])
+    def solve(self, row, **rules):
         solved, _, status = solve_optimization(
-            data,
+            pd.DataFrame([row]),
             enforce_saudization=True,
-            saudization_rate=0.0,
-            can_reduce_current_saudi=True,  # would normally allow reduction
             tenure_constraint_active=False,
-            profession_saudization_rates={},
-            protect_current_saudi_percent=1.0,  # overrides the bool
+            **{"saudization_rate": 0.3, "profession_saudization_rates": {}, **rules},
         )
         self.assertEqual(status, "Optimal")
-        self.assertGreaterEqual(int(solved.iloc[0][IN_HOUSE_SAUDI_COLUMN]), 30)
+        return solved.iloc[0]
 
-    def test_partial_protection_floors_at_rounded_fraction(self):
-        # protect=0.6 of 30 Saudis = 18 floor.
-        row = base_row(**{"Current Total In-house Saudi": 30})
-        data = pd.DataFrame([row])
-        solved, _, _ = solve_optimization(
-            data,
-            enforce_saudization=True,
-            saudization_rate=0.0,
-            can_reduce_current_saudi=True,
-            tenure_constraint_active=False,
-            profession_saudization_rates={},
-            protect_current_saudi_percent=0.6,
-        )
-        self.assertGreaterEqual(int(solved.iloc[0][IN_HOUSE_SAUDI_COLUMN]), 18)
+    def test_saudization_lands_on_the_minimum_when_saudis_cost_more(self):
+        row = self.solve(base_row(**{"Current Total In-house Saudi": 60}))
+        saudi = int(row[IN_HOUSE_SAUDI_COLUMN])
+        inhouse = saudi + int(row[IN_HOUSE_NON_SAUDI_COLUMN])
+        self.assertLess(saudi, 60)
+        self.assertGreaterEqual(saudi, 0.3 * inhouse)
+        self.assertLess(saudi - 1, 0.3 * inhouse)
 
-    def test_zero_protection_matches_legacy_bool_true(self):
-        # protect=0.0 should behave like can_reduce_current_saudi=True (no floor).
-        row = base_row(**{"Current Total In-house Saudi": 30})
-        data = pd.DataFrame([row])
-        solved, _, _ = solve_optimization(
-            data,
-            enforce_saudization=True,
+    def test_a_family_minimum_keeps_a_family_saudi(self):
+        # "Keep all security Saudi" = a 100% family minimum.
+        row = self.solve(
+            base_row(**{"Job Family": "Security Guard", "Current Total In-house Saudi": 20}),
             saudization_rate=0.0,
-            can_reduce_current_saudi=False,  # would normally floor at 30
-            tenure_constraint_active=False,
-            profession_saudization_rates={},
-            protect_current_saudi_percent=0.0,  # overrides → no floor
+            profession_saudization_rates={"security guard": 1.0},
         )
-        # No Saudi floor; LP can pick 0 if cheaper.
-        self.assertEqual(int(solved.iloc[0][IN_HOUSE_SAUDI_COLUMN]), 0)
+        self.assertEqual(int(row[IN_HOUSE_NON_SAUDI_COLUMN]), 0)
+        self.assertGreater(int(row[IN_HOUSE_SAUDI_COLUMN]), 0)
 
 
 class BUConfigurationOverrideTests(unittest.TestCase):
@@ -1192,7 +1173,6 @@ class BUConfigurationExcelRoundTripTests(unittest.TestCase):
                 "Cost Assumptions",
                 "Saudization by Family",
                 "Suppliers",
-                "Insurers",
             ],
         )
 
@@ -1277,7 +1257,7 @@ class EndToEndUserJourneyTests(unittest.TestCase):
         processed = process_workbook(io.BytesIO(contents))
 
         # Default: Engineer locked in-house.
-        baseline = run_optimization(processed, OptimizationSettings(can_reduce_current_saudi=True))
+        baseline = run_optimization(processed, OptimizationSettings())
         baseline_engineer = baseline["data"][baseline["data"]["Job Family"] == "Engineer"].iloc[0]
         self.assertEqual(int(baseline_engineer[OUTSOURCED_COLUMN]), 0)
 
@@ -1288,7 +1268,6 @@ class EndToEndUserJourneyTests(unittest.TestCase):
         overridden = run_optimization(
             processed,
             OptimizationSettings(
-                can_reduce_current_saudi=True,
                 outsourceability_overrides={"Engineer": "Fully Outsourceable"},
             ),
         )
@@ -1310,7 +1289,7 @@ class EndToEndUserJourneyTests(unittest.TestCase):
         contents = self._quarries_workbook_bytes()
         processed = process_workbook(io.BytesIO(contents))
 
-        default_data, _ = prepare_model_data(processed, OptimizationSettings(can_reduce_current_saudi=True))
+        default_data, _ = prepare_model_data(processed, OptimizationSettings())
         default_min = int(
             default_data[default_data["Job Family"] == "Quarries Foreman"]["Minimum Headcount Needed"].iloc[0]
         )
@@ -1318,7 +1297,6 @@ class EndToEndUserJourneyTests(unittest.TestCase):
         tighter_data, _ = prepare_model_data(
             processed,
             OptimizationSettings(
-                can_reduce_current_saudi=True,
                 max_ratio_overrides={"Quarries Foreman": "1:5"},
             ),
         )
@@ -1340,7 +1318,7 @@ class EndToEndUserJourneyTests(unittest.TestCase):
         contents = self._quarries_workbook_bytes()
         processed = process_workbook(io.BytesIO(contents))
 
-        default_data, _ = prepare_model_data(processed, OptimizationSettings(can_reduce_current_saudi=True))
+        default_data, _ = prepare_model_data(processed, OptimizationSettings())
         default_driver = int(
             default_data[default_data["Job Family"] == "Quarries Foreman"]["Driver Value"].iloc[0]
         )
@@ -1349,7 +1327,6 @@ class EndToEndUserJourneyTests(unittest.TestCase):
         narrowed_data, _ = prepare_model_data(
             processed,
             OptimizationSettings(
-                can_reduce_current_saudi=True,
                 driver_overrides={
                     "Quarries Foreman": [
                         {"activity": "Quarries", "profession": "NonexistentRole"},
@@ -1381,7 +1358,6 @@ class EndToEndUserJourneyTests(unittest.TestCase):
         bu_a = run_optimization(
             processed,
             OptimizationSettings(
-                can_reduce_current_saudi=True,
                 max_ratio_overrides={"Quarries Foreman": "1:2"},
             ),
         )
@@ -1389,7 +1365,6 @@ class EndToEndUserJourneyTests(unittest.TestCase):
         bu_b = run_optimization(
             processed,
             OptimizationSettings(
-                can_reduce_current_saudi=True,
                 max_ratio_overrides={"Quarries Foreman": "1:100"},
             ),
         )
@@ -1421,7 +1396,6 @@ class EndToEndUserJourneyTests(unittest.TestCase):
             optimization_mode="target",
             target_headcounts={"Drone Inspector": 12},
             custom_families=[new_family],
-            can_reduce_current_saudi=True,
         )
         payload = run_optimization(processed, settings)
         drone_row = payload["data"][payload["data"]["Job Family"] == "Drone Inspector"].iloc[0]
@@ -1512,7 +1486,6 @@ class EdgeCaseRobustnessTests(unittest.TestCase):
             data,
             enforce_saudization=False,
             saudization_rate=0.0,
-            can_reduce_current_saudi=True,
             tenure_constraint_active=False,
             profession_saudization_rates={},
         )
@@ -1539,13 +1512,11 @@ class EdgeCaseRobustnessTests(unittest.TestCase):
         contents = EndToEndUserJourneyTests._quarries_workbook_bytes()
         processed = process_workbook(io.BytesIO(contents))
         a, _ = prepare_model_data(processed, OptimizationSettings(
-            can_reduce_current_saudi=True,
             negotiated_rates=False,
             negotiated_insurance_cost=99999.0,
             negotiated_service_margin=99999.0,
         ))
         b, _ = prepare_model_data(processed, OptimizationSettings(
-            can_reduce_current_saudi=True,
             negotiated_rates=False,
         ))
         # Pick any partially-outsourceable row and confirm the basis is identical.
@@ -1696,11 +1667,9 @@ class ScenarioCostKnobsTests(unittest.TestCase):
         processed = process_workbook(io.BytesIO(contents))
 
         a, _ = prepare_model_data(processed, OptimizationSettings(
-            can_reduce_current_saudi=True,
             saudi_cost_premium=1.10,
         ))
         b, _ = prepare_model_data(processed, OptimizationSettings(
-            can_reduce_current_saudi=True,
             saudi_cost_premium=1.80,
         ))
         # Pick a family with both Saudi and non-Saudi headcount.
@@ -1723,7 +1692,6 @@ class ScenarioCostKnobsTests(unittest.TestCase):
         contents = EndToEndUserJourneyTests._quarries_workbook_bytes()
         processed = process_workbook(io.BytesIO(contents))
         data, _ = prepare_model_data(processed, OptimizationSettings(
-            can_reduce_current_saudi=True,
             outsource_cost_discount=0.30,
         ))
         op = data[data["Job Family"] == "Skilled Labor"].iloc[0]
@@ -1789,8 +1757,6 @@ class CombinedJourneyTests(unittest.TestCase):
             risk_factor=0.5,
             # Scenario knob: Saudi pay premium.
             saudi_cost_premium=1.4,
-            # Scenario knob: protect 50% of current Saudis.
-            protect_current_saudi_percent=0.5,
             # Scenario knob: enforce saudization at 20% overall.
             enforce_saudization=True,
             saudization_rate=0.20,
@@ -1812,9 +1778,10 @@ class CombinedJourneyTests(unittest.TestCase):
             eng["Fully Loaded Cost per In-house Non-Saudi Employee"]
         )
         self.assertAlmostEqual(ratio, 1.4, places=3)
-        # Saudi protection 50% of 4 current = 2 floor.
-        from manpower_app.optimization import IN_HOUSE_SAUDI_COLUMN
-        self.assertGreaterEqual(int(eng[IN_HOUSE_SAUDI_COLUMN]), 2)
+        # The overall 20% Saudization holds for whatever stays in-house.
+        saudi = int(payload["results"]["total_saudi_final"])
+        non_saudi = int(payload["results"]["total_non_saudi_final"])
+        self.assertGreaterEqual(saudi, 0.2 * (saudi + non_saudi) - 1e-9)
 
 
 class TargetModeCombinedTests(unittest.TestCase):
@@ -1837,7 +1804,6 @@ class TargetModeCombinedTests(unittest.TestCase):
                 optimization_mode="target",
                 target_headcounts={"Engineer": 30, "Skilled Labor": 60, "Quarries Foreman": 6},
                 outsourceability_overrides={"Engineer": "Fully Outsourceable"},
-                can_reduce_current_saudi=True,
             ),
         )
         data = payload["data"]
@@ -1866,7 +1832,6 @@ class TargetModeCombinedTests(unittest.TestCase):
             optimization_mode="target",
             target_headcounts={"Engineer": 20},
             saudi_cost_premium=1.6,
-            can_reduce_current_saudi=True,
         ))
         eng = data[data["Job Family"] == "Engineer"].iloc[0]
         ratio = float(eng["Fully Loaded Cost per In-house Saudi Employee"]) / float(
@@ -1927,7 +1892,7 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertIn("Engineer", body["outsourceability"])
         self.assertIn("Quarries Foreman", body["max_ratios"])
 
-    def test_bu_configuration_template_returns_xlsx_with_ten_sheets(self):
+    def test_bu_configuration_template_returns_xlsx_with_nine_sheets(self):
         r = self.client.get("/bu/configuration/template?bu_code=MGIC")
         self.assertEqual(r.status_code, 200)
         self.assertIn("spreadsheetml", r.headers["content-type"])
@@ -1946,7 +1911,6 @@ class ApiSmokeTests(unittest.TestCase):
                 "Cost Assumptions",
                 "Saudization by Family",
                 "Suppliers",
-                "Insurers",
             },
         )
 
@@ -2011,7 +1975,6 @@ class ApiSmokeTests(unittest.TestCase):
         r = self.client.post(
             "/optimization/run",
             json={
-                "can_reduce_current_saudi": True,
                 "outsourceability_overrides": {"Engineer": "Fully Outsourceable"},
                 "saudi_cost_premium": 1.5,
             },
@@ -2123,7 +2086,7 @@ class BUExcelRefactorAdditionalCoverageTests(unittest.TestCase):
         self.assertEqual(upload_body["unmapped_pairs"], [], "Workbook should be fully mapped via the BU's Excel")
 
         # Step 4: run the optimizer end-to-end
-        r = self.client.post("/optimization/run", json={"can_reduce_current_saudi": True})
+        r = self.client.post("/optimization/run", json={})
         self.assertEqual(r.status_code, 200, r.text)
         payload = r.json()
         self.assertEqual(payload["metadata"]["optimization_status"], "Optimal")
@@ -2174,7 +2137,7 @@ class BUExcelRefactorAdditionalCoverageTests(unittest.TestCase):
         # pair must now route to Quarries Supervisor (or at least NOT Quarries Foreman).
         families = {row["family_name"] for row in upload2["job_families"]} if "job_families" in upload2 else set()
         # No direct exposure of the family list in the response — use the optimization layer.
-        r = self.client.post("/optimization/run", json={"can_reduce_current_saudi": True})
+        r = self.client.post("/optimization/run", json={})
         self.assertEqual(r.status_code, 200, r.text)
         payload = r.json()
         results = payload["results"] if isinstance(payload, dict) else []
@@ -2208,7 +2171,6 @@ class BUExcelRefactorAdditionalCoverageTests(unittest.TestCase):
         data, _ = prepare_model_data(
             processed,
             OptimizationSettings(
-                can_reduce_current_saudi=True,
                 saudi_cost_premium=parsed.saudi_cost_premium,
             ),
         )
@@ -2474,7 +2436,6 @@ class ConsultantFeedbackRoundTests(unittest.TestCase):
             data,
             enforce_saudization=True,
             saudization_rate=0.0,
-            can_reduce_current_saudi=True,
             tenure_constraint_active=False,
             profession_saudization_rates={},
         )
@@ -2518,7 +2479,6 @@ class ConsultantFeedbackRoundTests(unittest.TestCase):
             data,
             enforce_saudization=True,
             saudization_rate=0.0,
-            can_reduce_current_saudi=False,  # would normally floor Saudis at current — but target=0 collapses it
             tenure_constraint_active=False,
             profession_saudization_rates={},
         )
@@ -2608,7 +2568,6 @@ class ConsultantFeedbackRoundTests(unittest.TestCase):
             data,
             enforce_saudization=False,
             saudization_rate=0.0,
-            can_reduce_current_saudi=True,
             tenure_constraint_active=False,
             profession_saudization_rates={},
         )
@@ -2640,88 +2599,12 @@ class ConsultantFeedbackRoundTests(unittest.TestCase):
             data,
             enforce_saudization=True,
             saudization_rate=0.0,
-            can_reduce_current_saudi=True,
             tenure_constraint_active=False,
             profession_saudization_rates={},
         )
         self.assertEqual(status, "Optimal")
         # Despite Saudi being cheaper here, strict-zero forces 0 Saudis.
         self.assertEqual(int(solved.iloc[0][IN_HOUSE_SAUDI_COLUMN]), 0)
-
-    def test_saudization_zero_with_explicit_protection_keeps_floor(self):
-        """Strict-zero should NOT fire when explicit dynamic protection is set."""
-        from manpower_app.optimization import (
-            IN_HOUSE_SAUDI_COLUMN,
-            solve_optimization,
-        )
-
-        row = base_row(**{"Current Total In-house Saudi": 10})
-        data = pd.DataFrame([row])
-        solved, _, status = solve_optimization(
-            data,
-            enforce_saudization=True,
-            saudization_rate=0.0,
-            can_reduce_current_saudi=True,
-            tenure_constraint_active=False,
-            profession_saudization_rates={},
-            protect_current_saudi_percent=0.6,  # protection wins
-        )
-        self.assertEqual(status, "Optimal")
-        # Ceil(10 * 0.6) = 6
-        self.assertGreaterEqual(int(solved.iloc[0][IN_HOUSE_SAUDI_COLUMN]), 6)
-
-    # ─── T2-F: Saudi Protection caps at target headcount ────────────────────
-    def test_saudi_protection_caps_at_target_headcount(self):
-        """Consultant target-mode spec: 'job family has 5, 50% of 5 is 3,
-        target state see how much user inputted, if 7, new constraint, 3 out
-        of 7 needed to be saudis, if less target number be saudi'."""
-        from manpower_app.optimization import (
-            IN_HOUSE_SAUDI_COLUMN,
-            solve_optimization,
-        )
-
-        # Case A: target = 7, current = 5 Saudis, protect 50% → 3 Saudis required (ceil(5*0.5) = 3)
-        row = base_row(**{
-            "Current Headcount": 7,
-            "Current Total In-house Saudi": 5,
-            "Current In-House Non-Saudi Count": 2,
-            "Current Outsourced Count": 0,
-        })
-        data = pd.DataFrame([row])
-        solved, _, status = solve_optimization(
-            data,
-            enforce_saudization=False,
-            saudization_rate=0.0,
-            can_reduce_current_saudi=True,
-            tenure_constraint_active=False,
-            profession_saudization_rates={},
-            protect_current_saudi_percent=0.5,
-        )
-        self.assertEqual(status, "Optimal")
-        self.assertGreaterEqual(int(solved.iloc[0][IN_HOUSE_SAUDI_COLUMN]), 3)
-
-        # Case B: target reduced BELOW the protection floor → protection caps at target.
-        # 5 current Saudis, 100% protection, target = 2 → only 2 Saudis can fit, must stay feasible.
-        row = base_row(**{
-            "Current Headcount": 2,
-            "Current Total In-house Saudi": 5,
-            "Current In-House Non-Saudi Count": 0,
-            "Current Outsourced Count": 0,
-            "Minimum Headcount Needed": 2,
-        })
-        data = pd.DataFrame([row])
-        solved, _, status = solve_optimization(
-            data,
-            enforce_saudization=False,
-            saudization_rate=0.0,
-            can_reduce_current_saudi=True,
-            tenure_constraint_active=False,
-            profession_saudization_rates={},
-            protect_current_saudi_percent=1.0,
-        )
-        self.assertEqual(status, "Optimal", "Protection floor must cap at total_headcount")
-        self.assertLessEqual(int(solved.iloc[0][IN_HOUSE_SAUDI_COLUMN]), 2)
-
 
 class HighPerformerProtectionTests(unittest.TestCase):
     """Phase 3: Manpower Performance column + good-performer protection.
@@ -2844,7 +2727,7 @@ class HighPerformerProtectionTests(unittest.TestCase):
         # Without protection: LP can outsource anyone.
         baseline = run_optimization(
             processed,
-            OptimizationSettings(can_reduce_current_saudi=True),
+            OptimizationSettings(),
         )
         baseline_row = baseline["data"][baseline["data"]["Job Family"] == "Skilled Labor"].iloc[0]
         baseline_inhouse_ns = int(baseline_row[IN_HOUSE_NON_SAUDI_COLUMN])
@@ -2853,7 +2736,6 @@ class HighPerformerProtectionTests(unittest.TestCase):
         protected = run_optimization(
             processed,
             OptimizationSettings(
-                can_reduce_current_saudi=True,
                 protect_high_performers=True,
                 high_performer_threshold=4.0,
             ),
@@ -2883,7 +2765,6 @@ class HighPerformerProtectionTests(unittest.TestCase):
             OptimizationSettings(
                 optimization_mode="target",
                 target_headcounts={"Skilled Labor": 3},
-                can_reduce_current_saudi=True,
                 protect_high_performers=True,
                 high_performer_threshold=4.0,
             ),
@@ -2906,7 +2787,6 @@ class HighPerformerProtectionTests(unittest.TestCase):
         result = run_optimization(
             processed,
             OptimizationSettings(
-                can_reduce_current_saudi=True,
                 protect_high_performers=True,
                 high_performer_threshold=5.0,  # nobody qualifies
             ),
@@ -3014,7 +2894,6 @@ class TargetActivitySplitDriverTests(unittest.TestCase):
         settings = OptimizationSettings(
             optimization_mode="target",
             enforce_saudization=False,
-            can_reduce_current_saudi=True,
             risk_factor=1.0,
             target_activity_splits={
                 "Safety Officer": {"Installation": 50},
@@ -3044,7 +2923,6 @@ class TargetActivitySplitDriverTests(unittest.TestCase):
         settings = OptimizationSettings(
             optimization_mode="target",
             enforce_saudization=False,
-            can_reduce_current_saudi=True,
             risk_factor=1.0,
             target_activity_splits={
                 "Safety Officer": {"Installation": 50},

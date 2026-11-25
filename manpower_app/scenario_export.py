@@ -75,11 +75,6 @@ def _metrics(scenario: dict[str, Any]) -> dict[str, Any]:
         ),
         "Saudization minimums by family": _family_rates(settings),
         "Risk factor": settings.get("risk_factor"),
-        "Protect current Saudis": (
-            _percent_of(settings.get("protect_current_saudi_percent"))
-            if settings.get("protect_current_saudi_percent") is not None
-            else ("Off" if settings.get("can_reduce_current_saudi") else "100%")
-        ),
         "Tenure protection": f"{safe_numeric(settings.get('tenure_threshold_years')):g}+ years" if tenure else "Off",
         "High-performer protection": (
             f"Rating {safe_numeric(settings.get('high_performer_threshold')):g}+" if high_performers else "Off"
