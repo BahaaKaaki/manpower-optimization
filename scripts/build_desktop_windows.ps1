@@ -111,6 +111,9 @@ $NsisDir = Join-Path $BundleDir "nsis"
 $PortableDir = Join-Path $BundleDir "portable"
 $SidecarName = "manpower-api-x86_64-pc-windows-msvc.exe"
 $SidecarPath = Join-Path $TauriDir "binaries\$SidecarName"
+# The sidecar is a folder build: the small start-up exe above plus its files here, which
+# tauri.windows.conf.json installs next to it (see packaging/desktop/manpower-api.spec).
+$EnginePath = Join-Path $TauriDir "binaries\manpower-engine"
 $ReleaseSidecarPath = Join-Path $TauriDir "target\release\manpower-api.exe"
 $ReleaseAppPath = Join-Path $TauriDir "target\release\manpower-desktop.exe"
 $NsisSetupFileName = "${ProductName}_${AppVersion}_x64-setup.exe"
@@ -259,6 +262,9 @@ function Build-Sidecar {
         if (-not (Test-Path -LiteralPath $SidecarPath)) {
             throw "Sidecar not found at $SidecarPath. Omit -SkipSidecarBuild for a full build."
         }
+        if (-not (Test-Path -LiteralPath (Join-Path $EnginePath "python*.dll"))) {
+            throw "Sidecar engine files not found in $EnginePath. Omit -SkipSidecarBuild for a full build."
+        }
         $newestPy = @("manpower_api", "manpower_app") | ForEach-Object {
             $dir = Join-Path $RootDir $_
             if (Test-Path -LiteralPath $dir) {
@@ -282,22 +288,24 @@ function Build-Sidecar {
             throw "pip install failed"
         }
 
-        # Collect the Python packages that PyInstaller otherwise commonly misses.
-        python -m PyInstaller `
-            --clean `
-            --onefile `
-            --name manpower-api `
-            --collect-all pulp `
-            --collect-all pandas `
-            --collect-all openpyxl `
-            "manpower_api/run.py"
+        # Earlier single-file builds left dist\manpower-api.exe; the folder build needs the name.
+        foreach ($stale in @((Join-Path $RootDir "dist\manpower-api"), (Join-Path $RootDir "dist\manpower-api.exe"), $EnginePath)) {
+            if (Test-Path -LiteralPath $stale) {
+                Remove-Item -LiteralPath $stale -Recurse -Force
+            }
+        }
+
+        # Same spec as scripts/build_api_sidecar.sh, so Windows and macOS bundle the same packages.
+        python -m PyInstaller --noconfirm --clean "packaging/desktop/manpower-api.spec"
 
         if ($LASTEXITCODE -ne 0) {
             throw "PyInstaller failed"
         }
 
+        $distDir = Join-Path $RootDir "dist\manpower-api"
         New-Item -ItemType Directory -Force (Split-Path $SidecarPath) | Out-Null
-        Copy-Item -Force (Join-Path $RootDir "dist\manpower-api.exe") $SidecarPath
+        Copy-Item -Force (Join-Path $distDir "manpower-api.exe") $SidecarPath
+        Copy-Item -Recurse -Force (Join-Path $distDir "manpower-engine") $EnginePath
     }
     finally {
         Pop-Location
@@ -359,6 +367,7 @@ function Build-PortableZip {
 
     Copy-Item -Force $ReleaseAppPath (Join-Path $portableFolder "$ProductName.exe")
     Copy-Item -Force $ReleaseSidecarPath (Join-Path $portableFolder "manpower-api.exe")
+    Copy-Item -Recurse -Force $EnginePath (Join-Path $portableFolder "manpower-engine")
 
     if (Test-Path $zipPath) {
         Remove-Item -Force $zipPath
