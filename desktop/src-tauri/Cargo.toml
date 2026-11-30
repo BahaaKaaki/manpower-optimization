@@ -1,6 +1,6 @@
 [package]
 name = "manpower-desktop"
-version = "0.2.0"
+version = "0.2.1"
 description = "Desktop wrapper for the Manpower Optimization tool"
 authors = ["bahaa-kaaki_pwcit"]
 edition = "2021"

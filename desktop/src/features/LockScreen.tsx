@@ -22,15 +22,34 @@ export function LockScreen({ apiReady, status, onUnlocked }: LockScreenProps) {
   const [capsLock, setCapsLock] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // The password was entered while the engine was still starting: unlock as soon as it's up.
+  const [queued, setQueued] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (!apiReady || !queued) return;
+    setQueued(false);
+    void unlock();
+    // unlock reads the current password; this runs once when the engine becomes ready.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiReady, queued]);
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!apiReady || submitting || password.length === 0) return;
+    if (submitting || password.length === 0) return;
+    if (!apiReady) {
+      setQueued(true);
+      return;
+    }
+    void unlock();
+  }
+
+  async function unlock() {
+    if (password.length === 0) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -65,7 +84,7 @@ export function LockScreen({ apiReady, status, onUnlocked }: LockScreenProps) {
   return (
     <section className="home-cover lock-screen" aria-label="Sign in">
       <div className="home-cover-grid" aria-hidden />
-      <form className="lock-card" onSubmit={(event) => void handleSubmit(event)} noValidate>
+      <form className="lock-card" onSubmit={handleSubmit} noValidate>
         <img src={logoUrl} alt="CPC" className="lock-card-logo" />
         <div className="lock-card-title">
           <h1>Manpower</h1>
@@ -93,6 +112,7 @@ export function LockScreen({ apiReady, status, onUnlocked }: LockScreenProps) {
             onChange={(event) => {
               setPassword(event.target.value);
               if (error) setError(null);
+              if (queued) setQueued(false);
             }}
             onKeyUp={trackCapsLock}
             onKeyDown={trackCapsLock}
@@ -119,16 +139,22 @@ export function LockScreen({ apiReady, status, onUnlocked }: LockScreenProps) {
           {message}
         </p>
 
+        {/* While the engine starts, a typed password can still be submitted: it is checked as
+            soon as the engine is ready. */}
         <button
           type="submit"
           className="lock-card-submit"
-          disabled={!apiReady || submitting || password.length === 0}
+          disabled={submitting || queued || password.length === 0}
         >
           {submitting ? (
             <>
               <span className="spinner" /> Checking…
             </>
-          ) : !apiReady ? (
+          ) : queued ? (
+            <>
+              <span className="spinner" /> Unlocking when ready…
+            </>
+          ) : !apiReady && password.length === 0 ? (
             <>
               <span className="spinner" /> Starting engine…
             </>

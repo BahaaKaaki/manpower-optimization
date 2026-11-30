@@ -1,6 +1,6 @@
 # Build the Manpower Optimization desktop app on Windows
 
-This produces `Manpower Optimization_0.2.0_x64-setup.exe` — an installer you
+This produces `Manpower Optimization_0.2.1_x64-setup.exe` — an installer you
 can run on any Windows 10/11 machine.
 
 `desktop/src-tauri/tauri.conf.json` has a code-signing step (`signCommand`, DigiCert
@@ -56,9 +56,12 @@ bash scripts/build_desktop_pilot.sh
 This script does, in order:
 
 1. `pip install -r requirements-desktop.txt` — Python deps.
-2. PyInstaller bundles the FastAPI backend into
-   `desktop/src-tauri/binaries/manpower-api-x86_64-pc-windows-msvc.exe`
-   (the "sidecar" Tauri ships alongside the GUI).
+2. PyInstaller builds the FastAPI backend (the engine, or "sidecar") from
+   `packaging/desktop/manpower-api.spec` as a folder:
+   `desktop/src-tauri/binaries/manpower-api-x86_64-pc-windows-msvc.exe` (a small start-up exe)
+   plus `desktop/src-tauri/binaries/manpower-engine/` (its files). The installer puts both
+   next to the app, so the engine starts in a few seconds. Only the packages the engine
+   imports go in (the same set as the Azure web version).
 3. `npm install` in `desktop/`.
 4. Vite builds the React frontend into `desktop/dist/`.
 5. Rust compiles the Tauri shell and wraps everything into an installer.
@@ -73,7 +76,7 @@ Subsequent builds are incremental and finish in 1-2 minutes.
 After the build finishes, the installer is at:
 
 ```
-desktop/src-tauri/target/release/bundle/nsis/Manpower Optimization_0.2.0_x64-setup.exe
+desktop/src-tauri/target/release/bundle/nsis/Manpower Optimization_0.2.1_x64-setup.exe
 ```
 
 Only the NSIS installer is built (`"targets": "nsis"`). It installs per user,
@@ -102,7 +105,15 @@ the build script.
 Right-click the .exe → **Properties** → at the bottom, tick **Unblock** → OK.
 
 **Sidecar fails to start after install**
-The sidecar is the FastAPI server; if it crashes, the GUI sits on "Starting engine..."
-indefinitely. No log file is written, so run the sidecar by hand to see its error:
+The sidecar is the FastAPI server; if it crashes, the sign-in screen keeps saying the engine
+is starting, and after a minute and a half it says to close and reopen the tool. No log file is
+written, so run the sidecar by hand to see its error:
 `"%LOCALAPPDATA%\Manpower Optimization\manpower-api.exe"` (the install folder may differ;
-check the Start-menu shortcut's target).
+check the Start-menu shortcut's target). The `manpower-engine` folder must sit next to it.
+
+**Engine start-up time**
+The first launch after installing takes longer (around 10 seconds) while the antivirus checks
+the engine's files once; later launches take 2-3 seconds. Installers up to 0.2.0 built the
+engine as a single file instead: it unpacked about 475 MB into the Temp folder on every launch
+(20-50 seconds) and left that copy behind on each close. On a machine that ran one of those,
+the leftover `%TEMP%\_MEI*` folders can be deleted while the tool is closed.
