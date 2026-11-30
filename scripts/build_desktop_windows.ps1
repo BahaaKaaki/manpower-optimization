@@ -262,7 +262,7 @@ function Build-Sidecar {
         if (-not (Test-Path -LiteralPath $SidecarPath)) {
             throw "Sidecar not found at $SidecarPath. Omit -SkipSidecarBuild for a full build."
         }
-        if (-not (Test-Path -LiteralPath (Join-Path $EnginePath "python*.dll"))) {
+        if (-not (Get-ChildItem -LiteralPath $EnginePath -Filter "python*.dll" -File -ErrorAction SilentlyContinue)) {
             throw "Sidecar engine files not found in $EnginePath. Omit -SkipSidecarBuild for a full build."
         }
         $newestPy = @("manpower_api", "manpower_app") | ForEach-Object {
@@ -274,9 +274,11 @@ function Build-Sidecar {
         if (-not $newestPy) {
             throw "No Python sources found under manpower_api/ or manpower_app/."
         }
-        $sidecarTime = (Get-Item -LiteralPath $SidecarPath).LastWriteTime
-        if ($newestPy.LastWriteTime -gt $sidecarTime) {
-            throw "Bundled sidecar is older than manpower_api ($($newestPy.Name) $($newestPy.LastWriteTime)). Omit -SkipSidecarBuild so PyInstaller picks up API fixes (e.g. Windows CORS)."
+        $artifacts = @(Get-Item -LiteralPath $SidecarPath)
+        $artifacts += Get-ChildItem -LiteralPath $EnginePath -Recurse -File -ErrorAction SilentlyContinue
+        $oldestArtifact = $artifacts | Sort-Object LastWriteTime | Select-Object -First 1
+        if ($newestPy.LastWriteTime -gt $oldestArtifact.LastWriteTime) {
+            throw "Bundled sidecar or engine is older than manpower_api ($($newestPy.Name) $($newestPy.LastWriteTime)). Omit -SkipSidecarBuild so PyInstaller picks up API fixes (e.g. Windows CORS)."
         }
         return
     }
