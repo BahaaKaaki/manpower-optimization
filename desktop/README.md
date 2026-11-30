@@ -56,15 +56,15 @@ bash scripts/build_desktop_pilot.sh
 This script:
 
 1. Installs Python desktop packaging dependencies.
-2. Builds the FastAPI backend as a PyInstaller sidecar.
-3. Copies the sidecar to `desktop/src-tauri/binaries/` with a Tauri-compatible platform suffix.
+2. Builds the FastAPI backend as a PyInstaller sidecar from `packaging/desktop/manpower-api.spec`, with only the packages the engine imports.
+3. Copies the sidecar to `desktop/src-tauri/binaries/` with a Tauri-compatible platform suffix. On Windows it is a folder build: the small start-up exe is the sidecar, and its files go to `binaries/manpower-engine/`, which `src-tauri/tauri.windows.conf.json` installs next to it. A single-file build unpacked itself into the Temp folder on every launch (20-50 s) and left that copy behind; the folder build starts in 2-3 s.
 4. Installs frontend dependencies.
 5. Builds the React frontend.
 6. Runs `tauri build`.
 
 Icons live under `src-tauri/icons/` (`icon.icns`, `icon.ico`, `icon.png`, and fixed-size PNGs). They were generated from the CPC sidebar artwork (`public/cpc-logo.svg`) using macOS Quick Look rasterization plus `npx @tauri-apps/cli icon` so every platform target has the assets Tauri expects.
 
-**Tauri compile:** `tauri-build` requires the platform-named sidecar file under `src-tauri/binaries/` (created by `bash scripts/build_api_sidecar.sh` from the repo root). Without it, `cargo check` / `tauri build` fail with a missing external binary path.
+**Tauri compile:** `tauri-build` requires the platform-named sidecar file under `src-tauri/binaries/` (and, on Windows, `src-tauri/binaries/manpower-engine/`), created by `bash scripts/build_api_sidecar.sh` from the repo root. Without them, `cargo check` / `tauri build` fail with a missing external binary or resource path.
 
 Unsigned desktop artifacts are written under:
 

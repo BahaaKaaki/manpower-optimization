@@ -142,6 +142,17 @@ const defaultSettings: Settings = {
   custom_families: [],
 };
 
+const ENGINE_POLL_MS = 400;
+
+/** What the sign-in screen says while the engine starts, by how long it has been starting. */
+function engineStartingStatus(elapsedMs: number): string {
+  if (elapsedMs < 6_000) return "Starting the engine…";
+  if (elapsedMs < 90_000) {
+    return "Starting the engine… The first start after installing can take up to a minute.";
+  }
+  return "The engine is taking longer than usual. If nothing changes, close the tool and open it again.";
+}
+
 function isDebugEnabled(): boolean {
   if (typeof window === "undefined") return false;
   const params = new URLSearchParams(window.location.search);
@@ -153,7 +164,7 @@ export default function App() {
   // App password: nothing but the lock screen renders until the engine accepts it.
   const [locked, setLocked] = useState(true);
   const [apiReady, setApiReady] = useState(false);
-  const [status, setStatus] = useState("Starting engine...");
+  const [status, setStatus] = useState(() => engineStartingStatus(0));
   const [error, setError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
@@ -393,18 +404,21 @@ export default function App() {
     activeBU,
   ]);
 
+  // Wait for the engine: ask straight away, then every few hundred milliseconds until it answers.
+  // Until it listens, the browser reports "Failed to fetch"; that is expected while it starts, so
+  // the screen shows how long the wait is instead of the raw error.
   useEffect(() => {
     let cancelled = false;
-    const timer = window.setInterval(async () => {
+    let timer: number | undefined;
+    const startedAt = Date.now();
+    async function waitForEngine() {
       try {
         await initApiBase();
         if (cancelled) return;
-        const healthy = await checkHealth();
-        if (cancelled) return;
-        if (healthy) {
+        if (await checkHealth()) {
+          if (cancelled) return;
           setApiReady(true);
           setStatus("Ready");
-          window.clearInterval(timer);
           // A reload of the web build keeps its session token; reuse it if still valid.
           let resumed = false;
           if (hasSessionToken()) {
@@ -418,16 +432,20 @@ export default function App() {
             setLocked(false);
             void restoreExistingResults();
           }
+          return;
         }
-      } catch (caught) {
-        if (cancelled) return;
-        setApiReady(false);
-        setStatus(caught instanceof Error ? caught.message : "Starting engine...");
+      } catch {
+        // Not listening yet.
       }
-    }, 1000);
+      if (cancelled) return;
+      setApiReady(false);
+      setStatus(engineStartingStatus(Date.now() - startedAt));
+      timer = window.setTimeout(() => void waitForEngine(), ENGINE_POLL_MS);
+    }
+    void waitForEngine();
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
     };
   }, []);
 
