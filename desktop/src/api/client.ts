@@ -282,6 +282,7 @@ export type BUConfigurationImportResponse = {
     outsourceability_overrides: Record<string, string>;
     ratio_overrides: Record<string, string>;
     driver_overrides: Record<string, { activity: string; profession: string }[]>;
+    max_outsourced_share?: Record<string, number>;
     saudi_cost_premium: number | null;
     non_saudi_saving?: number | null;
     outsourcing_saving?: number | null;

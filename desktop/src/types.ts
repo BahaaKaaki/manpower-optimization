@@ -240,6 +240,8 @@ export type BUConfiguration = {
   outsourceability_overrides: Record<string, string>;
   ratio_overrides: Record<string, string>;
   driver_overrides: Record<string, ActivityProfession[]>;
+  // Job Families sheet, Max Outsourced Share: {family: 0-1} for Partially Outsourceable families.
+  max_outsourced_share?: Record<string, number>;
   // Cost assumptions (back to BU layer this MR)
   saudi_cost_premium: number | null;
   // Starting values of the two savings on the Inputs screen; missing/null = 20% / 30%.

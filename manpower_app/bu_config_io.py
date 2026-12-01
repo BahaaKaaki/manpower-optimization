@@ -74,6 +74,8 @@ class BUConfigurationPayload:
     outsourceability_overrides: dict[str, str] = field(default_factory=dict)
     ratio_overrides: dict[str, str] = field(default_factory=dict)
     driver_overrides: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    # Job Families sheet, Max Outsourced Share: {family: 0-1} for Partially Outsourceable families.
+    max_outsourced_share: dict[str, float] = field(default_factory=dict)
 
     # Cost assumptions (BU-level baselines)
     saudi_cost_premium: float | None = None
@@ -103,6 +105,7 @@ class BUConfigurationPayload:
             "outsourceability_overrides": dict(self.outsourceability_overrides),
             "ratio_overrides": dict(self.ratio_overrides),
             "driver_overrides": {k: list(v) for k, v in self.driver_overrides.items()},
+            "max_outsourced_share": dict(self.max_outsourced_share),
             "saudi_cost_premium": self.saudi_cost_premium,
             "non_saudi_saving": self.non_saudi_saving,
             "outsourcing_saving": self.outsourcing_saving,
@@ -128,6 +131,11 @@ class BUConfigurationPayload:
             driver_overrides={
                 k: list(v) for k, v in (payload.get("driver_overrides") or {}).items()
             },
+            max_outsourced_share={
+                str(family): float(share)
+                for family, share in (payload.get("max_outsourced_share") or {}).items()
+                if _optional_amount(share) is not None and float(share) <= 1
+            },
             saudi_cost_premium=payload.get("saudi_cost_premium"),
             non_saudi_saving=_optional_saving(payload.get("non_saudi_saving")),
             outsourcing_saving=_optional_saving(payload.get("outsourcing_saving")),
@@ -145,6 +153,7 @@ class BUConfigurationPayload:
             and not self.outsourceability_overrides
             and not self.ratio_overrides
             and not self.driver_overrides
+            and not self.max_outsourced_share
             and self.saudi_cost_premium is None
             and self.non_saudi_saving is None
             and self.outsourcing_saving is None
@@ -332,12 +341,14 @@ def _build_readme_sheet(ws, bu_code: str, bu_name: str | None, is_empty: bool):
             "2) Activity Mapping. Same, for the location / area values in your payroll.\n"
             "3) Job Families. For each unique (standardized Activity, standardized "
             "Profession) pair, pick which canonical job family it belongs to and set "
-            "the outsourceability.\n"
-            "4) Ratios. Set the max supervisor:worker ratio for each supervisor family.\n"
+            "the outsourceability. For a Partially Outsourceable family, Max Outsourced "
+            "Share is the most of its headcount that may be outsourced (e.g. 40%).\n"
+            "4) Ratios. Set the max ratio (1:N) for each supervisor family, or for any "
+            "Partially Outsourceable family that should keep one per N driver workers.\n"
             "5) Drivers. List which (Activity, Profession) pairs count toward each "
-            "supervisor.\n"
-            "6) Cost Assumptions. Saudi pay premium, outsource cost discount and default "
-            "supplier insurance.\n"
+            "family's ratio.\n"
+            "6) Cost Assumptions. Saudi pay premium, non-Saudi saving, outsourcing saving, "
+            "outsource cost discount and default supplier insurance.\n"
             "7) Saudization by Family. Set Show in tool = Yes for each job family that "
             "needs its own Saudization field on the Inputs screen, with its starting "
             "minimum (e.g. 25%).\n"
@@ -425,9 +436,10 @@ def _build_job_families_sheet(ws, config: BUConfigurationPayload):
     """Combined mapping + outsourceability sheet.
 
     Columns: Activity (standardized) | Profession (standardized) | Job Family |
-             Outsourceability (one of the 3 valid strings).
+             Outsourceability (one of the 3 valid strings) | Max Outsourced Share
+             (Partially Outsourceable families only; blank = no share limit).
     """
-    ws.append(["Activity", "Profession", "Job Family", "Outsourceability"])
+    ws.append(["Activity", "Profession", "Job Family", "Outsourceability", "Max Outsourced Share"])
     _style_header_row(ws)
 
     # Emit data rows when there's anything to preserve: a job_family_mapping OR
@@ -446,7 +458,10 @@ def _build_job_families_sheet(ws, config: BUConfigurationPayload):
                 config.outsourceability_overrides.get(family)
                 or OUTSOURCEABILITY_RULES.get(family, "")
             )
-            ws.append([activity, profession, family, outsourceability])
+            share = config.max_outsourced_share.get(family)
+            ws.append([activity, profession, family, outsourceability, "" if share is None else share])
+            if share is not None:
+                ws.cell(row=ws.max_row, column=5).number_format = "0%"
     else:
         # Skeleton: a couple of example rows showing the format.
         _append_example_row(
@@ -462,6 +477,7 @@ def _build_job_families_sheet(ws, config: BUConfigurationPayload):
     ws.column_dimensions["B"].width = 26
     ws.column_dimensions["C"].width = 26
     ws.column_dimensions["D"].width = 26
+    ws.column_dimensions["E"].width = 22
 
     # Right-side reference: canonical Job Family names + default outsourceability.
     # Consultants need this so they know which families to route their pairs into.
@@ -686,15 +702,31 @@ def _parse_job_families(ws, config: BUConfigurationPayload, errors: list[str]):
     Populates BOTH ``job_family_mapping`` (pair → family) and ``outsourceability_overrides``
     (family → outsourceability) from the same rows."""
     family_outsourceability: dict[str, str] = {}
+    family_share: dict[str, float] = {}
     for row in ws.iter_rows(min_row=2, values_only=True):
         activity = _cell_text(row[0] if len(row) > 0 else "")
         profession = _cell_text(row[1] if len(row) > 1 else "")
         family = _cell_text(row[2] if len(row) > 2 else "")
         outsourceability = _cell_text(row[3] if len(row) > 3 else "")
+        share_raw = row[4] if len(row) > 4 else None
         if not family:
             continue
         if _is_example_value(activity) or _is_example_value(profession):
             continue
+        if share_raw is not None and str(share_raw).strip():
+            share, problem = _parse_saudization_rate(share_raw)
+            if problem:
+                errors.append(
+                    f"Job Families: family '{family}' max outsourced share "
+                    + problem.replace("minimum ", "")
+                )
+            elif family in family_share and abs(family_share[family] - share) > 1e-9:
+                errors.append(
+                    f"Job Families: family '{family}' has conflicting max outsourced shares "
+                    f"({family_share[family]:.0%} vs {share:.0%}). Use a single value per family."
+                )
+            else:
+                family_share[family] = share
         if activity or profession:
             pair_key = f"{activity} - {profession}".strip(" -")
             if pair_key:
@@ -715,6 +747,15 @@ def _parse_job_families(ws, config: BUConfigurationPayload, errors: list[str]):
                 continue
             family_outsourceability[family] = outsourceability
     config.outsourceability_overrides.update(family_outsourceability)
+    for family, share in family_share.items():
+        effective = family_outsourceability.get(family) or OUTSOURCEABILITY_RULES.get(family, "Partially Outsourceable")
+        if effective != "Partially Outsourceable":
+            errors.append(
+                f"Job Families: family '{family}' has a max outsourced share but is {effective}; "
+                "the share applies only to Partially Outsourceable families."
+            )
+            continue
+        config.max_outsourced_share[family] = share
 
 
 def _parse_outsourceability(ws, config: BUConfigurationPayload, errors: list[str]):

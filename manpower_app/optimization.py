@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import pandas as pd
 import pulp
 
 from manpower_app.rules import HQ_FIXED_INHOUSE_FAMILIES
@@ -60,6 +61,11 @@ def max_outsourced_allowed(row):
             max_outsourced = max(0, total_headcount - hq_inhouse_count)
         else:
             max_outsourced = min(total_headcount, int(safe_numeric(row.get("Outsourced v1"))))
+        # Max outsourced share (BU configuration): never more than that share of the family.
+        share = row.get("Max Outsourced Share")
+        if share is not None and not pd.isna(share):
+            share = max(0.0, min(1.0, safe_numeric(share)))
+            max_outsourced = min(max_outsourced, math.floor(share * total_headcount + 1e-9))
 
     return min(total_headcount, max(0, max_outsourced))
 

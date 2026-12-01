@@ -170,6 +170,9 @@ class OptimizationSettingsRequest(BaseModel):
     # BU configuration overrides. Empty defaults preserve historical behavior.
     outsourceability_overrides: dict[str, str] = Field(default_factory=dict)
     driver_overrides: dict[str, list[dict[str, str]]] = Field(default_factory=dict)
+    # Job Families sheet: {family: 0-1}, the most of a Partially Outsourceable family that may
+    # be outsourced.
+    max_outsourced_share_overrides: dict[str, float] = Field(default_factory=dict)
     # Per-BU mapping pipeline overrides (this MR). Sourced from the BU's Excel and
     # carried through to process_workbook so re-uploads of the same payroll can be
     # parsed without a separate "Mappings" stage.
@@ -182,6 +185,14 @@ class OptimizationSettingsRequest(BaseModel):
     # family totals AND driver re-computation. Empty preserves legacy behavior.
     target_activity_splits: dict[str, dict[str, int]] = Field(default_factory=dict)
     custom_families: list[CustomFamilySpecRequest] = Field(default_factory=list)
+
+    @field_validator("max_outsourced_share_overrides")
+    @classmethod
+    def _shares_in_range(cls, value: dict[str, float]) -> dict[str, float]:
+        for family, share in value.items():
+            if not 0 <= share <= 1:
+                raise ValueError(f"Max outsourced share for '{family}' must be between 0 and 1.")
+        return value
 
     @field_validator("family_saudization_rates")
     @classmethod
