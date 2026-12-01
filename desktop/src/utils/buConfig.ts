@@ -9,6 +9,8 @@ const OLD_DEFAULT_SAUDI_COST_PREMIUM = 1.1;
 const PREMIUM_UPGRADE_KEY = "migrations:mgic-premium-20";
 // MGIC's configuration gains its five suppliers and their insurance (they used to be built in).
 const SUPPLIERS_UPGRADE_KEY = "migrations:mgic-supplier-insurance";
+// MGIC's preset makes Engineer Partially Outsourceable (it used to be Not Outsourceable).
+const ENGINEER_UPGRADE_KEY = "migrations:mgic-engineer-partially";
 /** Where a family's payroll has no non-Saudis in-house: a non-Saudi costs 20% less than a Saudi. */
 export const DEFAULT_NON_SAUDI_SAVING = 0.2;
 /** Where a family's payroll has no outsourced workers: outsourcing costs 30% less than a Saudi. */
@@ -122,6 +124,26 @@ export async function upgradeMgicSuppliers(
   };
   await persistSet(buConfigKey(code), upgraded);
   await persistSet(SUPPLIERS_UPGRADE_KEY, true);
+  return upgraded;
+}
+
+/**
+ * MGIC's preset now has Engineer as Partially Outsourceable. A configuration saved with the
+ * earlier preset (Not Outsourceable) moves once; a value set later on purpose is left alone.
+ */
+export async function upgradeMgicEngineerOutsourceability(
+  code: BusinessUnitCode,
+  stored: BUConfiguration | null,
+): Promise<BUConfiguration | null> {
+  if (code !== "MGIC" || !stored) return stored;
+  if (await persistGet<boolean>(ENGINEER_UPGRADE_KEY, false)) return stored;
+  await persistSet(ENGINEER_UPGRADE_KEY, true);
+  if (stored.outsourceability_overrides?.Engineer !== "Not Outsourceable") return stored;
+  const upgraded: BUConfiguration = {
+    ...stored,
+    outsourceability_overrides: { ...stored.outsourceability_overrides, Engineer: "Partially Outsourceable" },
+  };
+  await persistSet(buConfigKey(code), upgraded);
   return upgraded;
 }
 

@@ -14,7 +14,7 @@ OUTSOURCEABILITY_RULES = {
     'Production Foreman': 'Partially Outsourceable',
     'Administration': 'Not Outsourceable',
     'Management': 'Not Outsourceable',
-    'Engineer': 'Not Outsourceable',
+    'Engineer': 'Partially Outsourceable',
     'Surveyor': 'Not Outsourceable',
     'Factory Supervisor': 'Partially Outsourceable',
     'Installation Foreman': 'Partially Outsourceable',

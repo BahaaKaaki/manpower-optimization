@@ -104,6 +104,7 @@ import {
   ensureMgicConfiguration,
   hasMappings,
   mappingSignature,
+  upgradeMgicEngineerOutsourceability,
   upgradeMgicSuppliers,
   upgradeOldDefaultPremium,
 } from "./utils/buConfig";
@@ -285,6 +286,7 @@ export default function App() {
         }
       }
       stored = await upgradeOldDefaultPremium(bu, stored);
+      stored = await upgradeMgicEngineerOutsourceability(bu, stored);
       if (cancelled) return;
       setConfiguredPremium(stored?.saudi_cost_premium ?? null);
       setConfiguredSavings({
