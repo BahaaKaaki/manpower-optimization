@@ -2,7 +2,12 @@ import { Fragment, type ReactNode, useState } from "react";
 
 import { SectionHeader } from "../components/SectionHeader";
 import { type FamilySummary, type Settings } from "../types";
-import { DEFAULT_SAUDI_COST_PREMIUM } from "../utils/buConfig";
+import {
+  DEFAULT_NON_SAUDI_SAVING,
+  DEFAULT_OUTSOURCING_SAVING,
+  DEFAULT_SAUDI_COST_PREMIUM,
+  MAX_COST_SAVING,
+} from "../utils/buConfig";
 import { type SaudizationField, saudizationFieldLabel } from "../utils/saudization";
 
 function ToggleSwitch({
@@ -317,6 +322,9 @@ type ScenarioControlsProps = {
   saudizationFields?: SaudizationField[];
   // The Saudi premium set in the BU configuration (Cost Assumptions), shown as a note.
   configuredSaudiPremium?: number | null;
+  // The non-Saudi and outsourcing savings set in the BU configuration, shown as notes.
+  configuredNonSaudiSaving?: number | null;
+  configuredOutsourcingSaving?: number | null;
 };
 
 export function ScenarioControls({
@@ -327,6 +335,8 @@ export function ScenarioControls({
   hasTenureColumn = true,
   saudizationFields = [],
   configuredSaudiPremium = null,
+  configuredNonSaudiSaving = null,
+  configuredOutsourcingSaving = null,
 }: ScenarioControlsProps) {
   // R23: all input accordions start closed so the user can scan the categories
   // before drilling in. Target mode still auto-expands the Target panel below.
@@ -383,6 +393,19 @@ export function ScenarioControls({
     configuredSaudiPremium !== null && configuredSaudiPremium !== undefined
       ? Math.round((configuredSaudiPremium - 1) * 100)
       : null;
+
+  // The two savings as whole percentages (0.2 -> 20), and how the BU configuration sets them.
+  const maxSavingPercent = Math.round(MAX_COST_SAVING * 100);
+  const nonSaudiSavingPercent = Math.round((settings.non_saudi_saving ?? DEFAULT_NON_SAUDI_SAVING) * 100);
+  const outsourcingSavingPercent = Math.round((settings.outsourcing_saving ?? DEFAULT_OUTSOURCING_SAVING) * 100);
+  function savingHint(configured: number | null, toolDefault: number): string {
+    return configured !== null && configured !== undefined
+      ? `BU configuration: ${Math.round(configured * 100)}%. Change it here for this run.`
+      : `Tool default: ${Math.round(toolDefault * 100)}%. Set the BU's own value in the configuration Excel (Cost Assumptions).`;
+  }
+  function savingFromPercent(percent: number): number {
+    return Math.max(0, Math.min(maxSavingPercent, percent)) / 100;
+  }
 
   function setFamilySaudizationRate(family: string, value: number) {
     onUpdate("family_saudization_rates", { ...settings.family_saudization_rates, [family]: value });
@@ -499,13 +522,25 @@ export function ScenarioControls({
                     value={premiumPercent}
                     onChange={(percent) => onUpdate("saudi_cost_premium", 1 + Math.max(0, Math.min(200, percent)) / 100)}
                   />
+                  <NumberField
+                    label="Non-Saudi saving where a family has no non-Saudis"
+                    hint={savingHint(configuredNonSaudiSaving, DEFAULT_NON_SAUDI_SAVING)}
+                    min={0}
+                    max={maxSavingPercent}
+                    step={1}
+                    suffix="%"
+                    value={nonSaudiSavingPercent}
+                    onChange={(percent) => onUpdate("non_saudi_saving", savingFromPercent(percent))}
+                  />
                 </FieldStack>
                 <p className="field-caption">
                   {settings.use_payroll_saudi_costs
                     ? `Each family's Saudi and non-Saudi costs come from the payroll, so a family where Saudis cost less keeps that. Families without both use ${premiumPercent}%. `
                     : `A Saudi employee is assumed to cost ${premiumPercent}% more than a non-Saudi in the same job family. 0% = same cost. `}
                   Each family's in-house total stays as in the payroll; only the cost of each Saudization
-                  step changes. The Family Changes sheet shows the figure each family used.
+                  step changes. A family with Saudis but no non-Saudis in-house has no non-Saudi cost in
+                  the payroll: a non-Saudi there is assumed to cost {nonSaudiSavingPercent}% less than a
+                  Saudi. The Family Changes sheet shows the figure each family used.
                 </p>
               </div>
               <div className="scenario-column">
@@ -603,6 +638,27 @@ export function ScenarioControls({
                     onChange={(value) => onUpdate("risk_factor", value)}
                   />
                 </FieldStack>
+                <SubsectionLabel className="scenario-subsection-label--spaced">
+                  C. Outsourcing Cost Saving{" "}
+                  <InfoIcon title="Used only for job families with no outsourced workers in the payroll, so there is no outsourced cost to use: outsourcing is assumed to cost this much less than a Saudi in-house employee in the same family. A family with no in-house staff works back the other way, from its outsourced cost. Families whose costs are in the payroll always use the payroll." />
+                </SubsectionLabel>
+                <FieldStack>
+                  <NumberField
+                    label="Outsourcing saving where a family has no outsourced workers"
+                    hint={savingHint(configuredOutsourcingSaving, DEFAULT_OUTSOURCING_SAVING)}
+                    min={0}
+                    max={maxSavingPercent}
+                    step={1}
+                    suffix="%"
+                    value={outsourcingSavingPercent}
+                    onChange={(percent) => onUpdate("outsourcing_saving", savingFromPercent(percent))}
+                  />
+                </FieldStack>
+                <p className="field-caption">
+                  Outsourcing is assumed to cost {outsourcingSavingPercent}% less than a Saudi employee in
+                  families with no outsourced workers today. Families with outsourced workers use their
+                  payroll costs.
+                </p>
               </div>
               <div className="scenario-column">
                 <SubsectionLabel>B. Enter Renegotiated Rate</SubsectionLabel>

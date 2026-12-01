@@ -54,6 +54,11 @@ export type Settings = {
   saudi_cost_premium: number;
   // Use each family's own payroll Saudi / non-Saudi cost ratio instead of the premium.
   use_payroll_saudi_costs: boolean;
+  // Costs a family's payroll lacks (fractions): a non-Saudi this much cheaper than a Saudi where
+  // the family has no non-Saudis in-house; outsourcing this much cheaper than a Saudi where it
+  // has no outsourced workers.
+  non_saudi_saving: number;
+  outsourcing_saving: number;
   outsource_cost_discount: number | null;
   max_ratio_overrides: Record<string, string>;
   optimization_mode: OptimizationMode;
@@ -189,8 +194,6 @@ export type OptimizationResponse = {
   results: Record<string, number | string>[];
   model_processing: Record<string, number | string | null>[];
   audit?: Record<string, number | string | boolean | null>[];
-  // Per family and supplier: workers, today's charge, max charge, headroom.
-  supplier_headroom?: Record<string, number | string | null>[];
   // Per family: today's mix vs the recommendation, cost, saving, and whether outsourcing
   // costs more than in-house staff at payroll prices (the "Family Changes" export sheet).
   family_changes?: Record<string, number | string | null>[];
@@ -239,6 +242,9 @@ export type BUConfiguration = {
   driver_overrides: Record<string, ActivityProfession[]>;
   // Cost assumptions (back to BU layer this MR)
   saudi_cost_premium: number | null;
+  // Starting values of the two savings on the Inputs screen; missing/null = 20% / 30%.
+  non_saudi_saving?: number | null;
+  outsourcing_saving?: number | null;
   outsource_cost_discount: number | null;
   // Monthly insurance per outsourced worker (SAR) when neither the Suppliers sheet nor the
   // payroll row gives an amount. Missing/null = 38.

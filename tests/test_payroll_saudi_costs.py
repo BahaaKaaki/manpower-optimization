@@ -11,6 +11,8 @@ import openpyxl
 from manpower_app.service import (
     SAUDI_COST_FROM_PAYROLL,
     SAUDI_COST_FROM_PREMIUM,
+    SAUDI_COST_ESTIMATED,
+    SAUDI_COST_FROM_NON_SAUDI_SAVING,
     SAUDI_COST_PREMIUM_FALLBACK,
     OptimizationSettings,
     process_workbook,
@@ -72,7 +74,8 @@ class SaudisCheaperTests(unittest.TestCase):
     def test_export_shows_the_basis_and_the_figure_used(self):
         self.assertEqual(
             _summary(self.on)["Saudi / Non-Saudi Cost Basis"],
-            "Payroll costs per family (the premium where a family lacks Saudis or non-Saudis)",
+            "Payroll costs per family (the premium where a family has no Saudis, the non-Saudi saving "
+            "where it has no non-Saudis)",
         )
         self.assertEqual(_summary(self.off)["Saudi / Non-Saudi Cost Basis"], "Saudi premium for every family")
         changes = self.on["family_changes"].set_index("Job Family").loc["Skilled Labor"]
@@ -90,12 +93,19 @@ class FallbackTests(unittest.TestCase):
         data = payload["data"]
         self.assertFalse(data.empty)
         for _, row in data.iterrows():
-            both = row["Current Total In-house Saudi"] > 0 and row["Current In-House Non-Saudi Count"] > 0
-            if both:
+            saudis = row["Current Total In-house Saudi"] > 0
+            non_saudis = row["Current In-House Non-Saudi Count"] > 0
+            if saudis and non_saudis:
                 self.assertEqual(row["Saudi Cost Source"], SAUDI_COST_FROM_PAYROLL, row["Job Family"])
-            else:
+            elif saudis:
+                # Only Saudis in-house: the non-Saudi saving (20%) gives the non-Saudi cost.
+                self.assertEqual(row["Saudi Cost Source"], SAUDI_COST_FROM_NON_SAUDI_SAVING, row["Job Family"])
+                self.assertAlmostEqual(float(row["Saudi Premium Used"]), 1 / 0.8)
+            elif non_saudis:
                 self.assertEqual(row["Saudi Cost Source"], SAUDI_COST_PREMIUM_FALLBACK, row["Job Family"])
                 self.assertAlmostEqual(float(row["Saudi Premium Used"]), 1.3)
+            else:
+                self.assertEqual(row["Saudi Cost Source"], SAUDI_COST_ESTIMATED, row["Job Family"])
 
     def test_api_accepts_the_switch(self):
         from manpower_api.app import OptimizationSettingsRequest

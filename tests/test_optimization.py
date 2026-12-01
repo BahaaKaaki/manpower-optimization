@@ -224,13 +224,18 @@ class WorkbookRegressionTests(unittest.TestCase):
         # MGIC's configuration: its five suppliers with their insurance, default 38.
         book = supplier_book_from_config(mgic_supplier_rows(), 38)
         processed = process_workbook(str(WORKBOOK), supplier_book=book)
-        # The historical baseline, pinned at the old 10% Saudi premium so engine changes show up.
-        payload = run_optimization(processed, OptimizationSettings(saudi_cost_premium=1.10))
+        # The historical baseline, pinned at the old 10% Saudi premium so engine changes show up,
+        # with the matching non-Saudi saving (a non-Saudi costs 1 - 1/1.10 less than a Saudi).
+        payload = run_optimization(
+            processed, OptimizationSettings(saudi_cost_premium=1.10, non_saudi_saving=1 - 1 / 1.10)
+        )
 
         self.assertEqual(payload["metadata"]["optimization_status"], "Optimal")
-        # Pinned when today's Saudis stopped being protected (2026-11-25): Saudization lands on
-        # the 30% minimum. Before, with every current Saudi kept: 0.013776002841513741 / 7952.
-        self.assertAlmostEqual(payload["metadata"]["optimized_savings"], 0.022859235487197416, places=9)
+        # Pinned when the costs a payroll lacks came from the Inputs screen's cost assumptions
+        # (2026-12-01): the same headcounts as before; only the estimated outsourced cost of
+        # families with no outsourced workers moved (Showroom Supervisor). Before:
+        # 0.022859235487197416; with every current Saudi kept: 0.013776002841513741 / 7952.
+        self.assertAlmostEqual(payload["metadata"]["optimized_savings"], 0.02296307284888823, places=9)
         self.assertEqual(int(payload["results"]["total_outsourced_final"]), 8113)
         self.assertAlmostEqual(float(payload["results"]["saudization_achieved"]), 30.04, places=1)
         self.assertFalse(payload["audit"]["Risk-Adjusted Minimum Met"].eq(False).any())
@@ -1605,8 +1610,8 @@ class ExcelValidationEdgeCases(unittest.TestCase):
         wb.active.title = "README"
         for sheet_name, header_row in (
             ("Outsourceability", ["Job Family", "Value"]),
-            ("Ratios", ["Supervisor Family", "Value (e.g. 1:10)"]),
-            ("Drivers", ["Supervisor Family", "Activity", "Profession"]),
+            ("Ratios", ["Job Family", "Value (e.g. 1:10)"]),
+            ("Drivers", ["Job Family", "Activity", "Profession"]),
         ):
             ws = wb.create_sheet(sheet_name)
             ws.append(header_row)
@@ -1672,14 +1677,18 @@ class ScenarioCostKnobsTests(unittest.TestCase):
         b, _ = prepare_model_data(processed, OptimizationSettings(
             saudi_cost_premium=1.80,
         ))
-        # Pick a family with both Saudi and non-Saudi headcount.
-        a_op = a[a["Job Family"] == "Engineer"].iloc[0]
-        b_op = b[b["Job Family"] == "Engineer"].iloc[0]
-        # Higher premium -> larger Saudi/non-Saudi cost ratio (and a higher Saudi cost).
-        a_ratio = float(a_op["Fully Loaded Cost per In-house Saudi Employee"]) / float(a_op["Fully Loaded Cost per In-house Non-Saudi Employee"])
-        b_ratio = float(b_op["Fully Loaded Cost per In-house Saudi Employee"]) / float(b_op["Fully Loaded Cost per In-house Non-Saudi Employee"])
-        self.assertAlmostEqual(a_ratio, 1.10, places=4)
-        self.assertAlmostEqual(b_ratio, 1.80, places=4)
+        def ratio(data, family):
+            row = data[data["Job Family"] == family].iloc[0]
+            return float(row["Fully Loaded Cost per In-house Saudi Employee"]) / float(
+                row["Fully Loaded Cost per In-house Non-Saudi Employee"]
+            )
+
+        # Skilled Labor has non-Saudis in-house: higher premium -> larger Saudi/non-Saudi ratio.
+        self.assertAlmostEqual(ratio(a, "Skilled Labor"), 1.10, places=4)
+        self.assertAlmostEqual(ratio(b, "Skilled Labor"), 1.80, places=4)
+        # Engineer has only Saudis: its non-Saudi cost comes from the non-Saudi saving (20%).
+        self.assertAlmostEqual(ratio(a, "Engineer"), 1 / 0.8, places=4)
+        self.assertAlmostEqual(ratio(b, "Engineer"), 1 / 0.8, places=4)
 
     def test_outsource_discount_scenario_knob_replaces_workbook_outsource_cost(self):
         """The Override-outsource-cost scenario knob replaces per-family outsource cost
@@ -1773,9 +1782,9 @@ class CombinedJourneyTests(unittest.TestCase):
         skilled = data[data["Job Family"] == "Skilled Labor"].iloc[0]
         # 10 mappable + 5 routed in-house + 10 subcontractor = 25 total.
         self.assertEqual(int(skilled["Current Headcount"]), 25)
-        # Saudi premium scenario knob reflected in cost split.
-        ratio = float(eng["Fully Loaded Cost per In-house Saudi Employee"]) / float(
-            eng["Fully Loaded Cost per In-house Non-Saudi Employee"]
+        # Saudi premium scenario knob reflected in the cost split of a family with non-Saudis.
+        ratio = float(skilled["Fully Loaded Cost per In-house Saudi Employee"]) / float(
+            skilled["Fully Loaded Cost per In-house Non-Saudi Employee"]
         )
         self.assertAlmostEqual(ratio, 1.4, places=3)
         # The overall 20% Saudization holds for whatever stays in-house.
@@ -1833,9 +1842,10 @@ class TargetModeCombinedTests(unittest.TestCase):
             target_headcounts={"Engineer": 20},
             saudi_cost_premium=1.6,
         ))
-        eng = data[data["Job Family"] == "Engineer"].iloc[0]
-        ratio = float(eng["Fully Loaded Cost per In-house Saudi Employee"]) / float(
-            eng["Fully Loaded Cost per In-house Non-Saudi Employee"]
+        # Skilled Labor has non-Saudis in-house, so its Saudi cost follows the premium.
+        row = data[data["Job Family"] == "Skilled Labor"].iloc[0]
+        ratio = float(row["Fully Loaded Cost per In-house Saudi Employee"]) / float(
+            row["Fully Loaded Cost per In-house Non-Saudi Employee"]
         )
         self.assertAlmostEqual(ratio, 1.6, places=3)
 
@@ -2174,10 +2184,11 @@ class BUExcelRefactorAdditionalCoverageTests(unittest.TestCase):
                 saudi_cost_premium=parsed.saudi_cost_premium,
             ),
         )
-        eng = data[data["Job Family"] == "Engineer"].iloc[0]
+        # Skilled Labor has non-Saudis in-house, so its Saudi cost follows the premium.
+        row = data[data["Job Family"] == "Skilled Labor"].iloc[0]
         ratio = (
-            float(eng["Fully Loaded Cost per In-house Saudi Employee"])
-            / float(eng["Fully Loaded Cost per In-house Non-Saudi Employee"])
+            float(row["Fully Loaded Cost per In-house Saudi Employee"])
+            / float(row["Fully Loaded Cost per In-house Non-Saudi Employee"])
         )
         self.assertAlmostEqual(ratio, 1.75, places=4)
 

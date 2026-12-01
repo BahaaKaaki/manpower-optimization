@@ -11,6 +11,9 @@ from manpower_app.costs import (
     calculate_inhouse_fully_loaded_employee_cost,
     calculate_outsource_base_employee_cost,
     cap_outsourced_at_inhouse,
+    clamp_saving,
+    DEFAULT_NON_SAUDI_SAVING,
+    DEFAULT_OUTSOURCING_SAVING,
     DEFAULT_SAUDI_COST_PREMIUM,
     detect_extra_cost_columns,
     extra_cost_amount,
@@ -54,7 +57,6 @@ from manpower_app.ratios import (
     calculate_partial_config_minimum,
     load_ratio_rules,
     lookup_ratio_rule,
-    resolve_average_costs,
 )
 from manpower_app.results import build_optimized_results
 from manpower_app.rules import (
@@ -150,6 +152,11 @@ class OptimizationSettings:
     # (fully loaded) instead of the one premium. Families without both Saudis and non-Saudis
     # in-house keep the premium.
     use_payroll_saudi_costs: bool = False
+    # Inputs screen, for costs a family's payroll lacks (see costs.py): how much cheaper
+    # outsourcing is than a Saudi in-house employee where the family has no outsourced workers,
+    # and how much cheaper a non-Saudi is than a Saudi where it has no non-Saudis in-house.
+    outsourcing_saving: float = DEFAULT_OUTSOURCING_SAVING
+    non_saudi_saving: float = DEFAULT_NON_SAUDI_SAVING
     outsource_cost_discount: float | None = None
     max_ratio_overrides: dict[str, str] = field(default_factory=dict)
     # Batch-2 per-BU configuration overrides. Empty defaults preserve historical behavior.
@@ -209,87 +216,114 @@ def resolve_family_saudization_rates(settings: OptimizationSettings) -> dict[str
     }
 
 
-# Cost basis view: per family, the payroll costs, where they come from, the cost the model
-# used, and the most a supplier can charge before outsourcing stops saving money.
-COST_BASIS_COLUMNS: tuple[str, ...] = (
-    "Job Family",
-    "Outsourceability Type",
-    "In-house Non-Saudi Cost",
-    "In-house Cost Source",
-    "Outsourced Cost",
-    "Outsourced Cost Source",
-    "Outsourced Cost Used by Model",
-    "Service Charge Today",
-    "Max Service Charge",
-    "Service Charge Headroom",
-)
-_OUTSOURCEABLE_TYPES = frozenset({"Fully Outsourceable", "Partially Outsourceable"})
+# Where a family's in-house and outsourced costs come from: its payroll, the cost assumptions
+# on the Inputs screen (the payroll has no such workers), or the app (families added there).
+COST_FROM_PAYROLL = "Payroll"
+COST_ESTIMATED = "Estimated"
+COST_ENTERED = "Entered in the app"
+_SAUDI_COST_COLUMN = "Fully Loaded Cost per In-house Saudi Employee"
+_NON_SAUDI_COST_COLUMN = "Fully Loaded Cost per In-house Non-Saudi Employee"
 
 
-def _add_cost_basis_columns(
+def fill_missing_costs(data: pd.DataFrame, settings: "OptimizationSettings") -> pd.DataFrame:
+    """Fill the costs a family's payroll lacks from the cost assumptions on the Inputs screen,
+    once the in-house cost has been split into Saudi and non-Saudi:
+
+    - no non-Saudis in-house: non-Saudi cost = Saudi cost x (1 - non-Saudi saving)
+    - no Saudis in-house: Saudi cost = non-Saudi cost x the Saudi premium (the split did it)
+    - no outsourced workers: outsourced cost = Saudi in-house cost x (1 - outsourcing saving)
+    - no in-house staff: Saudi cost = outsourced cost / (1 - outsourcing saving), and
+      non-Saudi cost = Saudi cost x (1 - non-Saudi saving)
+    - families added in the app keep the Saudi and non-Saudi costs entered there
+
+    Costs the payroll has are never changed. The cost source labels, "Saudi Premium Used" and
+    "Saudi Cost Source" say which rule each family used."""
+    if data.empty:
+        return data
+    outsourcing = clamp_saving(settings.outsourcing_saving, DEFAULT_OUTSOURCING_SAVING)
+    non_saudi_saving = clamp_saving(settings.non_saudi_saving, DEFAULT_NON_SAUDI_SAVING)
+    premium = max(1.0, safe_numeric(settings.saudi_cost_premium) or DEFAULT_SAUDI_COST_PREMIUM)
+    saving_ratio = 1.0 / (1.0 - non_saudi_saving)
+    inhouse_label = (
+        f"{COST_ESTIMATED}: outsourcing {outsourcing:.0%} cheaper than a Saudi employee; "
+        f"non-Saudi {non_saudi_saving:.0%} cheaper than Saudi"
+    )
+    outsourced_label = f"{COST_ESTIMATED}: {outsourcing:.0%} cheaper than a Saudi employee"
+
+    def set_inhouse(index, saudi: float, non_saudi: float, source: str) -> None:
+        data.at[index, _SAUDI_COST_COLUMN] = saudi
+        data.at[index, _NON_SAUDI_COST_COLUMN] = non_saudi
+        data.at[index, "Saudi Premium Used"] = safe_divide(saudi, non_saudi) or premium
+        data.at[index, "Saudi Cost Source"] = source
+
+    for index, row in data.iterrows():
+        inhouse_source = str(row.get("In-house Cost Source") or COST_FROM_PAYROLL)
+        saudi_count = safe_numeric(row.get("Current Total In-house Saudi"))
+        non_saudi_count = safe_numeric(row.get("Current In-House Non-Saudi Count"))
+        if inhouse_source == COST_ENTERED:
+            saudi = safe_numeric(row.get("Avg Cost Saudi Inhouse"))
+            non_saudi = safe_numeric(row.get("Avg Cost Non-Saudi Inhouse"))
+            if saudi <= 0 < non_saudi:
+                saudi = non_saudi * premium
+            if non_saudi <= 0 < saudi:
+                non_saudi = saudi * (1 - non_saudi_saving)
+            if saudi > 0:
+                set_inhouse(index, saudi, non_saudi, SAUDI_COST_ENTERED)
+        elif inhouse_source.startswith(COST_ESTIMATED):
+            outsourced = safe_numeric(row.get("Avg Cost Outsourced Original"))
+            if outsourced > 0:
+                saudi = outsourced / (1 - outsourcing)
+                non_saudi = saudi * (1 - non_saudi_saving)
+                set_inhouse(index, saudi, non_saudi, SAUDI_COST_ESTIMATED)
+                data.at[index, "Fully Loaded Cost per In-house Employee"] = (saudi + non_saudi) / 2
+            data.at[index, "In-house Cost Source"] = inhouse_label
+        elif saudi_count > 0 and non_saudi_count == 0:
+            saudi = safe_numeric(row.get(_SAUDI_COST_COLUMN))
+            set_inhouse(index, saudi, saudi * (1 - non_saudi_saving), SAUDI_COST_FROM_NON_SAUDI_SAVING)
+            data.at[index, "Saudi Premium Used"] = saving_ratio
+
+        if str(row.get("Outsourced Cost Source") or COST_FROM_PAYROLL).startswith(COST_ESTIMATED):
+            saudi = safe_numeric(data.at[index, _SAUDI_COST_COLUMN])
+            if saudi > 0:
+                data.at[index, "Avg Cost Outsourced Original"] = saudi * (1 - outsourcing)
+            data.at[index, "Outsourced Cost Source"] = outsourced_label
+    return data
+
+
+def _add_cost_source_columns(
     data: pd.DataFrame,
-    inhouse_non_saudi_payroll: pd.Series,
-    outsourced_base_payroll: pd.Series | None,
+    inhouse_non_saudi_cost: pd.Series,
     settings: "OptimizationSettings",
 ) -> pd.DataFrame:
-    """Columns for the cost basis view (see COST_BASIS_COLUMNS).
-
-    Max Service Charge = in-house non-Saudi cost - outsourced base cost - insurance, both
-    from the payroll: the monthly service charge per person at which outsourcing the family
-    costs the same as employing a non-Saudi in-house. Headroom = that minus today's average
-    charge; negative means outsourcing that family costs more than employing in-house. Only
-    filled when both costs come from the payroll and the family may be outsourced."""
-    data["In-house Non-Saudi Cost"] = inhouse_non_saudi_payroll
-    original = (
+    """Per family, for the model processing data and the Family Changes notes: the in-house
+    non-Saudi and outsourced costs before the model's adjustments, the outsourced cost the model
+    used, and where the outsourced cost comes from."""
+    data["In-house Non-Saudi Cost"] = inhouse_non_saudi_cost
+    data["Outsourced Cost"] = (
         data["Avg Cost Outsourced Original"]
         if "Avg Cost Outsourced Original" in data.columns
         else data["Avg Cost Outsourced"]
     )
-    data["Outsourced Cost"] = original
     data["Outsourced Cost Used by Model"] = data[OUTSOURCED_UNIT_COST_BASIS_COLUMN]
     if "In-house Cost Source" not in data.columns:
-        data["In-house Cost Source"] = "Payroll"
+        data["In-house Cost Source"] = COST_FROM_PAYROLL
     if "Outsourced Cost Source" not in data.columns:
-        data["Outsourced Cost Source"] = "Payroll"
+        data["Outsourced Cost Source"] = COST_FROM_PAYROLL
     discount = settings.outsource_cost_discount
 
     def outsourced_label(row) -> str:
-        source = str(row.get("Outsourced Cost Source") or "Payroll")
+        source = str(row.get("Outsourced Cost Source") or COST_FROM_PAYROLL)
         if discount is not None:
-            return f"Setting: {safe_numeric(discount):.0%} below the in-house non-Saudi cost (payroll: {source})"
+            return f"Setting: {safe_numeric(discount):.0%} below the in-house non-Saudi cost (otherwise: {source})"
         parts = [source]
         if settings.negotiated_rates:
             parts.append("with the negotiated insurance and service charge")
-        payroll_non_saudi = safe_numeric(row.get("In-house Non-Saudi Cost"))
-        if payroll_non_saudi > 0 and safe_numeric(row.get("Outsourced Cost")) > payroll_non_saudi:
+        non_saudi = safe_numeric(row.get("In-house Non-Saudi Cost"))
+        if non_saudi > 0 and safe_numeric(row.get("Outsourced Cost")) > non_saudi:
             parts.append("capped at the in-house non-Saudi cost")
         return "; ".join(parts)
 
-    def max_charge(index, row):
-        if row.get("Outsourceability Type") not in _OUTSOURCEABLE_TYPES:
-            return pd.NA
-        if row.get("In-house Cost Source") != "Payroll":
-            return pd.NA
-        if not str(row.get("Outsourced Cost Source", "")).startswith("Payroll"):
-            return pd.NA
-        base = outsourced_base_payroll.get(index) if outsourced_base_payroll is not None else pd.NA
-        insurance = row.get("Avg Outsourced Insurance", pd.NA)
-        if base is None or pd.isna(base) or insurance is None or pd.isna(insurance):
-            return pd.NA
-        return safe_numeric(row["In-house Non-Saudi Cost"]) - safe_numeric(base) - safe_numeric(insurance)
-
-    data["Max Service Charge"] = [max_charge(index, row) for index, row in data.iterrows()]
     data["Outsourced Cost Source"] = [outsourced_label(row) for _, row in data.iterrows()]
-    today = (
-        data["Avg Outsourced Service Charge"]
-        if "Avg Outsourced Service Charge" in data.columns
-        else pd.Series(pd.NA, index=data.index)
-    )
-    data["Service Charge Today"] = today
-    data["Service Charge Headroom"] = [
-        safe_numeric(maximum) - safe_numeric(current) if pd.notna(maximum) and pd.notna(current) else pd.NA
-        for maximum, current in zip(data["Max Service Charge"], today)
-    ]
     return data
 
 
@@ -642,12 +676,6 @@ def process_workbook(
         inhouse_df["Cost_Per_Employee"] * (1 - inhouse_df["Is_Saudi"])
     )
 
-    if "O.T Hrs" in inhouse_df.columns:
-        overtime_cost = inhouse_df["O.T Hrs"].fillna(0) * 50
-        inhouse_df["Cost_Per_Employee"] += overtime_cost
-        inhouse_df["Saudi_Cost_Per_Employee"] += overtime_cost * inhouse_df["Is_Saudi"]
-        inhouse_df["Non_Saudi_Cost_Per_Employee"] += overtime_cost * (1 - inhouse_df["Is_Saudi"])
-
     tenure_source_column, tenure_source_mode = detect_tenure_column(inhouse_df.columns)
     inhouse_df["Tenure Years"] = (
         derive_tenure_years(inhouse_df[tenure_source_column], tenure_source_mode)
@@ -843,18 +871,11 @@ def process_workbook(
         avg_cost_outsourced_negotiated = (
             outsource_row["Avg_Negotiated_Cost_Per_Employee"] if outsource_row is not None else 0
         )
-        # Where each unit cost comes from (shown in the cost basis view). The estimates mirror
-        # resolve_average_costs below: no outsourced staff -> 60% of the Saudi in-house cost
-        # (or 80% of non-Saudi); no in-house staff -> 120% of the outsourced cost.
-        inhouse_cost_source = "Payroll" if total_inhouse > 0 else "Estimated: 120% of outsourced cost"
-        if total_outsourced > 0:
-            outsourced_cost_source = "Payroll"
-        elif safe_numeric(avg_cost_inhouse_saudi) > 0:
-            outsourced_cost_source = "Estimated: 60% of Saudi in-house cost"
-        elif safe_numeric(avg_cost_inhouse_non_saudi) > 0:
-            outsourced_cost_source = "Estimated: 80% of non-Saudi in-house cost"
-        else:
-            outsourced_cost_source = "No cost data"
+        # Where each unit cost comes from. A cost the payroll lacks is filled in each run from
+        # the cost assumptions on the Inputs screen (fill_missing_costs), which also completes
+        # these labels.
+        inhouse_cost_source = COST_FROM_PAYROLL if total_inhouse > 0 else COST_ESTIMATED
+        outsourced_cost_source = COST_FROM_PAYROLL if total_outsourced > 0 else COST_ESTIMATED
         ratio_rule, _, _ = lookup_ratio_rule(job_family, ratio_rules)
         custom_spec = custom_by_name.get(job_family)
         if custom_spec is not None:
@@ -924,34 +945,8 @@ def process_workbook(
             })
 
     optimization_df = pd.DataFrame(optimization_data)
-    resolved_avg_costs = optimization_df.apply(
-        lambda row: resolve_average_costs(
-            row["Avg Cost Saudi Inhouse"],
-            row["Avg Cost Non-Saudi Inhouse"],
-            row["Avg Cost Outsourced"],
-        ),
-        axis=1,
-    )
-    optimization_df[["Avg Cost Saudi Inhouse", "Avg Cost Non-Saudi Inhouse", "Avg Cost Outsourced"]] = (
-        resolved_avg_costs
-    )
-    if "Avg Cost Outsourced Negotiated" in optimization_df.columns:
-        optimization_df["Avg Cost Outsourced Negotiated"] = optimization_df.apply(
-            lambda row: resolve_average_costs(
-                row["Avg Cost Saudi Inhouse"],
-                row["Avg Cost Non-Saudi Inhouse"],
-                row["Avg Cost Outsourced Negotiated"],
-            )["Avg Cost Outsourced"],
-            axis=1,
-        )
-    if "Avg Cost Outsourced Original" in optimization_df.columns:
-        optimization_df["Avg Cost Outsourced Original"] = optimization_df["Avg Cost Outsourced"]
-    optimization_df["Fully Loaded Cost per In-house Employee"] = optimization_df.apply(
-        lambda row: 1.2 * safe_numeric(row["Avg Cost Outsourced"])
-        if safe_numeric(row.get("Current In-House Count")) == 0
-        else safe_numeric(row.get("Fully Loaded Cost per In-house Employee")),
-        axis=1,
-    )
+    # Costs stay as in the payroll here (0 where the payroll has none): each run fills the gaps
+    # from the cost assumptions on the Inputs screen (fill_missing_costs).
     optimization_df[
         [
             "Fully Loaded Cost per In-house Non-Saudi Employee",
@@ -1233,13 +1228,11 @@ def prepare_model_data(
         axis=1,
     )
 
-    # Payroll-based costs before the model's adjustments below, for the cost basis view.
-    inhouse_non_saudi_payroll = data["Fully Loaded Cost per In-house Non-Saudi Employee"].copy()
-    outsourced_base_payroll = (
-        data["Avg Outsourced Base Cost Excluding Insurance Service"].copy()
-        if "Avg Outsourced Base Cost Excluding Insurance Service" in data.columns
-        else None
-    )
+    # Costs the payroll lacks, from the cost assumptions on the Inputs screen.
+    data = fill_missing_costs(data, settings)
+
+    # In-house non-Saudi cost before the model's adjustments below (cost source labels).
+    inhouse_non_saudi_cost = data["Fully Loaded Cost per In-house Non-Saudi Employee"].copy()
 
     if "Avg Cost Outsourced Original" in data.columns:
         data["Avg Cost Outsourced"] = data["Avg Cost Outsourced Original"]
@@ -1311,7 +1304,7 @@ def prepare_model_data(
             (1.0 - discount) * data["Fully Loaded Cost per In-house Non-Saudi Employee"]
         )
     data[LEGACY_OUTSOURCED_COST_BASIS_COLUMN] = data[OUTSOURCED_UNIT_COST_BASIS_COLUMN]
-    data = _add_cost_basis_columns(data, inhouse_non_saudi_payroll, outsourced_base_payroll, settings)
+    data = _add_cost_source_columns(data, inhouse_non_saudi_cost, settings)
 
     profession_saudization_rates = resolve_family_saudization_rates(settings)
 
@@ -1397,62 +1390,6 @@ def prepare_model_data(
     else:
         metadata["target_headcount_total"] = int(safe_numeric(data["Current Headcount"].sum()))
     return data, metadata
-
-
-def supplier_headroom_frame(processed: ProcessedWorkbook, data: pd.DataFrame) -> pd.DataFrame:
-    """Per family and supplier: workers, today's service charge, the max charge before
-    outsourcing stops saving money (in-house non-Saudi cost - that supplier's base cost -
-    insurance) and the headroom. Empty when the payroll names no suppliers."""
-    sub = processed.subcontractor_cleaned
-    columns = ["Job Family", "Supplier", "Workers", "Service Charge Today", "Max Service Charge", "Headroom"]
-    if sub.empty or "Supplier" not in sub.columns or not sub["Supplier"].astype(str).str.strip().any():
-        return pd.DataFrame(columns=columns)
-    grouped = (
-        sub.assign(Supplier=sub["Supplier"].fillna("").astype(str).replace("", "(no supplier)"))
-        .groupby(["Job_Family", "Supplier"])
-        .agg(
-            Workers=("Supplier", "size"),
-            Base=("Outsource_Base_Cost_Excluding_Insurance_Service", "mean"),
-            Insurance=("Insurance_Per_Employee", "mean"),
-            Charge=("Service_Charge_Per_Employee", "mean"),
-        )
-        .reset_index()
-    )
-    family_costs = data.set_index("Job Family") if "Job Family" in data.columns else pd.DataFrame()
-    rows = []
-    for _, group in grouped.iterrows():
-        family = group["Job_Family"]
-        maximum = pd.NA
-        if family in family_costs.index:
-            info = family_costs.loc[family]
-            if (
-                info.get("Outsourceability Type") in _OUTSOURCEABLE_TYPES
-                and info.get("In-house Cost Source") == "Payroll"
-                and pd.notna(info.get("In-house Non-Saudi Cost"))
-            ):
-                maximum = round(safe_numeric(info["In-house Non-Saudi Cost"]) - group["Base"] - group["Insurance"])
-        charge = round(float(group["Charge"]))
-        rows.append({
-            "Job Family": family,
-            "Supplier": group["Supplier"],
-            "Workers": int(group["Workers"]),
-            "Service Charge Today": charge,
-            "Max Service Charge": maximum,
-            "Headroom": (maximum - charge) if pd.notna(maximum) else pd.NA,
-        })
-    return pd.DataFrame(rows, columns=columns)
-
-
-def cost_basis_frame(data: pd.DataFrame) -> pd.DataFrame:
-    """The client-facing Cost Basis sheet: one row per family, SAR per person per month."""
-    frame = data[[column for column in COST_BASIS_COLUMNS if column in data.columns]].copy()
-    money = [
-        column for column in frame.columns
-        if column.endswith(("Cost", "Used by Model")) or column.startswith(("Service Charge", "Max Service"))
-    ]
-    for column in money:
-        frame[column] = pd.to_numeric(frame[column], errors="coerce").round(0)
-    return frame
 
 
 def calculate_target_split_from_data(data: pd.DataFrame) -> pd.DataFrame:
@@ -1578,12 +1515,9 @@ def run_optimization(processed: ProcessedWorkbook, settings: OptimizationSetting
     # Client-facing export: just the Optimization Results + Summary sheets.
     # The Model Processing and Optimization Audit sheets are debug artifacts
     # the consultant doesn't need to hand off — kept out of the exported XLSX.
-    supplier_headroom = supplier_headroom_frame(processed, data)
     export_bytes = build_results_workbook(
         optimized_results["results_df"],
         summary_data,
-        cost_basis_df=cost_basis_frame(data),
-        supplier_headroom_df=supplier_headroom,
         family_changes_df=family_changes,
     )
     return {
@@ -1593,14 +1527,18 @@ def run_optimization(processed: ProcessedWorkbook, settings: OptimizationSetting
         "results": optimized_results,
         "summary_data": summary_data,
         "export_bytes": export_bytes,
-        "supplier_headroom": supplier_headroom,
         "family_changes": family_changes,
     }
 
 
 SAUDI_COST_FROM_PAYROLL = "Payroll"
 SAUDI_COST_FROM_PREMIUM = "Premium"
-SAUDI_COST_PREMIUM_FALLBACK = "Premium (family has no Saudis or no non-Saudis in-house)"
+SAUDI_COST_PREMIUM_FALLBACK = "Premium (family has no Saudis in-house)"
+# Families whose Saudi / non-Saudi costs don't come from the premium or the payroll ratio
+# (fill_missing_costs).
+SAUDI_COST_FROM_NON_SAUDI_SAVING = "Non-Saudi saving (family has no non-Saudis in-house)"
+SAUDI_COST_ESTIMATED = "Estimated (family has no in-house staff)"
+SAUDI_COST_ENTERED = "Entered in the app"
 # A payroll ratio outside this range is treated as a data problem and clipped.
 PAYROLL_SAUDI_RATIO_BOUNDS = (0.25, 4.0)
 
@@ -1694,8 +1632,16 @@ def build_summary_data(
         ),
         ("Saudi Labor Fully Loaded Cost Premium (%)", f"{_premium_percent(settings):.0f}"),
         (
+            "Non-Saudi Saving Where a Family Has No Non-Saudis (%)",
+            f"{clamp_saving(settings.non_saudi_saving, DEFAULT_NON_SAUDI_SAVING) * 100:.0f}",
+        ),
+        (
+            "Outsourcing Saving Where a Family Has No Outsourced Workers (%)",
+            f"{clamp_saving(settings.outsourcing_saving, DEFAULT_OUTSOURCING_SAVING) * 100:.0f}",
+        ),
+        (
             "Saudi / Non-Saudi Cost Basis",
-            "Payroll costs per family (the premium where a family lacks Saudis or non-Saudis)"
+            "Payroll costs per family (the premium where a family has no Saudis, the non-Saudi saving where it has no non-Saudis)"
             if settings.use_payroll_saudi_costs
             else "Saudi premium for every family",
         ),

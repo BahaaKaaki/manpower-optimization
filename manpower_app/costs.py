@@ -126,6 +126,22 @@ def calculate_inhouse_fully_loaded_employee_cost(row, extra_cost_columns: Sequen
 
 
 DEFAULT_SAUDI_COST_PREMIUM = 1.20
+# Costs a family's payroll lacks come from these assumptions (Inputs screen; each BU's starting
+# values in its configuration, Cost Assumptions):
+# - no outsourced workers: outsourced cost = Saudi in-house cost x (1 - outsourcing saving)
+# - no non-Saudis in-house: non-Saudi cost = Saudi cost x (1 - non-Saudi saving)
+# - no Saudis in-house: Saudi cost = non-Saudi cost x the Saudi premium (above)
+DEFAULT_OUTSOURCING_SAVING = 0.30
+DEFAULT_NON_SAUDI_SAVING = 0.20
+# A saving of 100% would make a cost zero (or, worked backwards, infinite).
+MAX_COST_SAVING = 0.90
+
+
+def clamp_saving(value, default: float) -> float:
+    """A saving fraction from the settings, kept between 0 and MAX_COST_SAVING."""
+    if value is None:
+        return default
+    return max(0.0, min(MAX_COST_SAVING, safe_numeric(value)))
 
 
 def cap_outsourced_at_inhouse(outsourced_unit_cost, inhouse_non_saudi_unit_cost):

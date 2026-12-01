@@ -9,6 +9,12 @@ const OLD_DEFAULT_SAUDI_COST_PREMIUM = 1.1;
 const PREMIUM_UPGRADE_KEY = "migrations:mgic-premium-20";
 // MGIC's configuration gains its five suppliers and their insurance (they used to be built in).
 const SUPPLIERS_UPGRADE_KEY = "migrations:mgic-supplier-insurance";
+/** Where a family's payroll has no non-Saudis in-house: a non-Saudi costs 20% less than a Saudi. */
+export const DEFAULT_NON_SAUDI_SAVING = 0.2;
+/** Where a family's payroll has no outsourced workers: outsourcing costs 30% less than a Saudi. */
+export const DEFAULT_OUTSOURCING_SAVING = 0.3;
+/** The most either saving can be set to. */
+export const MAX_COST_SAVING = 0.9;
 /** Monthly insurance per outsourced worker (SAR) when nothing else gives an amount. */
 export const DEFAULT_SUPPLIER_INSURANCE = 38;
 

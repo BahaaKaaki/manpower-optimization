@@ -93,6 +93,13 @@ def _metrics(scenario: dict[str, Any]) -> dict[str, Any]:
             if settings.get("saudi_cost_premium") is not None
             else None
         ),
+        # Blank for scenarios saved before these were on the Inputs screen.
+        "Non-Saudi saving where a family has no non-Saudis": (
+            _percent_of(settings.get("non_saudi_saving")) if settings.get("non_saudi_saving") is not None else None
+        ),
+        "Outsourcing saving where a family has no outsourced workers": (
+            _percent_of(settings.get("outsourcing_saving")) if settings.get("outsourcing_saving") is not None else None
+        ),
         "Outsource cost discount": _percent_of(discount) if discount is not None else "Off",
     }
 

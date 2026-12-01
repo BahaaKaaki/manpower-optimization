@@ -161,6 +161,10 @@ class OptimizationSettingsRequest(BaseModel):
     high_performer_threshold: float = Field(default=4.0, ge=1.0, le=5.0)
     saudi_cost_premium: float = Field(default=1.20, ge=1.0, le=3.0)
     use_payroll_saudi_costs: bool = False
+    # Costs a family's payroll lacks (manpower_app/costs.py): outsourcing this much cheaper than a
+    # Saudi employee, a non-Saudi this much cheaper than a Saudi.
+    outsourcing_saving: float = Field(default=0.30, ge=0, le=0.9)
+    non_saudi_saving: float = Field(default=0.20, ge=0, le=0.9)
     outsource_cost_discount: float | None = Field(default=None, ge=0, le=1)
     max_ratio_overrides: dict[str, str] = Field(default_factory=dict)
     # BU configuration overrides. Empty defaults preserve historical behavior.
@@ -686,7 +690,6 @@ def run(settings: OptimizationSettingsRequest) -> dict[str, Any]:
         "results": dataframe_records(results["results_df"]),
         "model_processing": dataframe_records(store.model_data),
         "audit": dataframe_records(store.optimization_payload["audit"]),
-        "supplier_headroom": dataframe_records(store.optimization_payload["supplier_headroom"]),
         "family_changes": dataframe_records(store.optimization_payload["family_changes"]),
     }
 
@@ -702,7 +705,6 @@ def optimization_results() -> Any:
         "results": dataframe_records(results["results_df"]),
         "model_processing": dataframe_records(store.optimization_payload["data"]),
         "audit": dataframe_records(store.optimization_payload["audit"]),
-        "supplier_headroom": dataframe_records(store.optimization_payload["supplier_headroom"]),
         "family_changes": (
             dataframe_records(store.optimization_payload["family_changes"])
             if "family_changes" in store.optimization_payload
