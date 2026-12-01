@@ -13,6 +13,7 @@ import {
   DEFAULT_SUPPLIER_INSURANCE,
   migrateMgicConfiguration,
   mgicSeedConfiguration,
+  upgradeMgicEngineerOutsourceability,
   upgradeMgicSuppliers,
 } from "../utils/buConfig";
 import { persistGet, persistSet } from "../utils/persistence";
@@ -115,6 +116,9 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
           current = (await upgradeMgicSuppliers(buCode, current, fetchedDefaults)) ?? current;
           if (cancelled) return;
         }
+        // MGIC's preset has Engineer as Partially Outsourceable; move an earlier saved one once.
+        current = (await upgradeMgicEngineerOutsourceability(buCode, current)) ?? current;
+        if (cancelled) return;
         setConfig(current);
         setHasSavedConfig(true);
         return;

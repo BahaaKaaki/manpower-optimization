@@ -44,7 +44,9 @@ class PremiumDefaultTests(unittest.TestCase):
         }
         for premium, row in engineer.items():
             saudi = float(row["Fully Loaded Cost per In-house Saudi Employee"])
-            non_saudi = float(row["Fully Loaded Cost per In-house Non-Saudi Employee"])
+            # The split itself, before the outsourcing cap and the 1 SAR bump that apply to
+            # outsourceable families such as Engineer.
+            non_saudi = float(row["In-house Non-Saudi Cost"])
             self.assertAlmostEqual(saudi / non_saudi, premium, places=6)
             split_total = saudi * row["Current Total In-house Saudi"] + non_saudi * row["Current In-House Non-Saudi Count"]
             self.assertAlmostEqual(

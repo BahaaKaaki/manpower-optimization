@@ -231,12 +231,12 @@ class WorkbookRegressionTests(unittest.TestCase):
         )
 
         self.assertEqual(payload["metadata"]["optimization_status"], "Optimal")
-        # Pinned when the costs a payroll lacks came from the Inputs screen's cost assumptions
-        # (2026-12-01): the same headcounts as before; only the estimated outsourced cost of
-        # families with no outsourced workers moved (Showroom Supervisor). Before:
-        # 0.022859235487197416; with every current Saudi kept: 0.013776002841513741 / 7952.
-        self.assertAlmostEqual(payload["metadata"]["optimized_savings"], 0.02296307284888823, places=9)
-        self.assertEqual(int(payload["results"]["total_outsourced_final"]), 8113)
+        # Pinned when MGIC's preset made Engineer Partially Outsourceable (2026-12-01): today's
+        # 11 outsourced engineers stay outsourced instead of coming in-house. Before:
+        # 0.02296307284888823 / 8113 (Engineer Not Outsourceable); earlier 0.022859235487197416;
+        # with every current Saudi kept: 0.013776002841513741 / 7952.
+        self.assertAlmostEqual(payload["metadata"]["optimized_savings"], 0.025068841333947087, places=9)
+        self.assertEqual(int(payload["results"]["total_outsourced_final"]), 8123)
         self.assertAlmostEqual(float(payload["results"]["saudization_achieved"]), 30.04, places=1)
         self.assertFalse(payload["audit"]["Risk-Adjusted Minimum Met"].eq(False).any())
 

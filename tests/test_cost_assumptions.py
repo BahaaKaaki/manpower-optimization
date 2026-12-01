@@ -126,7 +126,8 @@ class EndToEndTests(unittest.TestCase):
     def test_engineer_non_saudi_cost_follows_the_non_saudi_saving(self):
         for saving in (0.20, 0.35):
             engineer = self._data(non_saudi_saving=saving).loc["Engineer"]
-            self.assertAlmostEqual(engineer[NON_SAUDI], (1 - saving) * engineer[SAUDI], places=6)
+            # Before the outsourcing cap and the 1 SAR bump for outsourceable families.
+            self.assertAlmostEqual(engineer["In-house Non-Saudi Cost"], (1 - saving) * engineer[SAUDI], places=6)
 
     def test_settings_that_replace_the_payroll_cost_are_labelled(self):
         discounted = self._data(outsource_cost_discount=0.2).loc["Skilled Labor"]

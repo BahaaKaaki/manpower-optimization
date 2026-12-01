@@ -117,8 +117,12 @@ class MaxOutsourcedShareTests(unittest.TestCase):
         self.assertEqual(int(data.loc["Quarries Foreman", "Optimized Outsourced"]), 0)
 
     def test_the_share_is_ignored_for_other_outsourceability_types(self):
-        _, with_share = self._run(max_outsourced_share_overrides={"Skilled Labor": 0.1, "Engineer": 0.5})
-        _, without = self._run()
+        not_outsourceable = {"Engineer": "Not Outsourceable"}
+        _, with_share = self._run(
+            outsourceability_overrides=not_outsourceable,
+            max_outsourced_share_overrides={"Skilled Labor": 0.1, "Engineer": 0.5},
+        )
+        _, without = self._run(outsourceability_overrides=not_outsourceable)
         for family in ("Skilled Labor", "Engineer"):
             self.assertEqual(
                 int(with_share.loc[family, "Optimized Outsourced"]), int(without.loc[family, "Optimized Outsourced"])
