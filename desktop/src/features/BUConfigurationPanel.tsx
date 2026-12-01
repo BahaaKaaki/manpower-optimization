@@ -8,6 +8,8 @@ import {
 } from "../api/client";
 import { type BUConfiguration, type BusinessUnitCode } from "../types";
 import {
+  DEFAULT_NON_SAUDI_SAVING,
+  DEFAULT_OUTSOURCING_SAVING,
   DEFAULT_SUPPLIER_INSURANCE,
   migrateMgicConfiguration,
   mgicSeedConfiguration,
@@ -32,6 +34,8 @@ const EMPTY_CONFIG: BUConfiguration = {
   ratio_overrides: {},
   driver_overrides: {},
   saudi_cost_premium: null,
+  non_saudi_saving: null,
+  outsourcing_saving: null,
   outsource_cost_discount: null,
   default_supplier_insurance: null,
   suppliers: [],
@@ -582,13 +586,13 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
           <section className="bu-config-section" id="bu-config-ratios">
             <h3>
               <span className="bu-config-section-num">4</span>
-              Supervisor : worker ratios
-              <span className="bu-config-section-count">{ratioRows.length} supervisors</span>
+              Ratios (one per N driver workers)
+              <span className="bu-config-section-count">{ratioRows.length} job families</span>
             </h3>
             <table className="bu-config-table">
               <thead>
                 <tr>
-                  <th>Supervisor family</th>
+                  <th>Job family</th>
                   <th>Value</th>
                 </tr>
               </thead>
@@ -615,12 +619,12 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
             <h3>
               <span className="bu-config-section-num">5</span>
               Drivers
-              <span className="bu-config-section-count">{driverRows.length} supervisor groups</span>
+              <span className="bu-config-section-count">{driverRows.length} job families</span>
             </h3>
             <table className="bu-config-table">
               <thead>
                 <tr>
-                  <th>Supervisor family</th>
+                  <th>Job family</th>
                   <th>Activity</th>
                   <th>Profession</th>
                 </tr>
@@ -666,6 +670,22 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
                     {config.saudi_cost_premium != null
                       ? `${Math.round((config.saudi_cost_premium - 1) * 100)}% more than non-Saudi`
                       : "Not set (tool default 20%)"}
+                  </td>
+                </tr>
+                <tr>
+                  <td>Non-Saudi saving (families with no non-Saudis)</td>
+                  <td className="bu-config-active">
+                    {config.non_saudi_saving != null
+                      ? `${Math.round(config.non_saudi_saving * 100)}% cheaper than a Saudi`
+                      : `Not set (tool default ${Math.round(DEFAULT_NON_SAUDI_SAVING * 100)}%)`}
+                  </td>
+                </tr>
+                <tr>
+                  <td>Outsourcing saving (families with no outsourced workers)</td>
+                  <td className="bu-config-active">
+                    {config.outsourcing_saving != null
+                      ? `${Math.round(config.outsourcing_saving * 100)}% cheaper than a Saudi`
+                      : `Not set (tool default ${Math.round(DEFAULT_OUTSOURCING_SAVING * 100)}%)`}
                   </td>
                 </tr>
                 <tr>

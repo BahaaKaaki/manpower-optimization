@@ -84,12 +84,13 @@ def get_outsourceability_rules(overrides=None):
 
 
 def get_maximum_ratio_rules(overrides=None):
-    """Return the active max-ratio map, merging optional BU overrides. Overrides keep
-    the existing 'N:M' string shape so downstream parsing in ratios.py is unchanged."""
+    """Return the active max-ratio map, merging optional BU overrides. Any job family can have
+    a ratio (with drivers in the BU configuration); the built-in ones cover the supervisor
+    families. Overrides keep the 'N:M' string shape so ratios.py parses them unchanged."""
     if not overrides:
         return dict(MAXIMUM_RATIO_RULES)
     merged = dict(MAXIMUM_RATIO_RULES)
     for family, value in overrides.items():
-        if family in MAXIMUM_RATIO_RULES and isinstance(value, str) and ":" in value:
-            merged[family] = value
+        if isinstance(family, str) and family.strip() and isinstance(value, str) and ":" in value:
+            merged[family.strip()] = value
     return merged

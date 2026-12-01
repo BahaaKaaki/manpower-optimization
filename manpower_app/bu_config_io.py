@@ -33,7 +33,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 import pandas as pd
 
-from manpower_app.costs import DEFAULT_SUPPLIER_INSURANCE
+from manpower_app.costs import DEFAULT_SUPPLIER_INSURANCE, MAX_COST_SAVING
 from manpower_app.suppliers import (
     SUPPLIER_SHEET_COLUMNS,
     SUPPLIERS_SHEET,
@@ -53,20 +53,11 @@ from manpower_app.rules import MAXIMUM_RATIO_RULES, OUTSOURCEABILITY_RULES
 VALID_OUTSOURCEABILITY = {"Fully Outsourceable", "Partially Outsourceable", "Not Outsourceable"}
 RATIO_PATTERN = re.compile(r"^\s*1\s*:\s*\d+\s*$")
 
-DRIVER_SUPERVISORS = sorted([
-    "Quarries Foreman",
-    "Production Foreman",
-    "Installation Foreman",
-    "Showroom Supervisor",
-    "Safety Officer",
-    "Quarries Supervisor",
-    "Installation Supervisor",
-    "Factory Supervisor",
-])
-
 COST_ASSUMPTIONS = [
     ("Saudi pay premium", "How much more Saudi employees cost than non-Saudis (e.g. 1.20 = 20% more). Must be between 1.0 and 3.0. Blank = use the tool's default (1.20). This is the starting value of the Saudi Labor Fully Loaded Cost Premium on the Inputs screen, where it can still be changed per run."),
-    ("Outsource cost discount", "Fraction outsourced labor is cheaper than non Saudi in-house (between 0.0 and 1.0). Blank = use the workbook's per-family value."),
+    ("Non-Saudi saving", "For job families with Saudis but no non-Saudis in-house in the payroll: how much cheaper a non-Saudi employee is assumed to be than a Saudi (e.g. 0.20 = 20% cheaper). Between 0 and 0.9. Blank = 0.20. Starting value on the Inputs screen, where it can still be changed per run."),
+    ("Outsourcing saving", "For job families with no outsourced workers in the payroll: how much cheaper outsourcing is assumed to be than a Saudi in-house employee (e.g. 0.30 = 30% cheaper). Families with no in-house staff work back from their outsourced cost the same way. Between 0 and 0.9. Blank = 0.30. Starting value on the Inputs screen, where it can still be changed per run."),
+    ("Outsource cost discount", "Optional. Replaces EVERY family's outsourced cost, including the payroll's, with the in-house non-Saudi cost minus this fraction (between 0.0 and 1.0). Blank = outsourced costs come from the payroll (and the Outsourcing saving where the payroll has none)."),
     ("Default supplier insurance", "Monthly insurance per outsourced worker (SAR) for a supplier with no Insurance amount in the Suppliers sheet, when the payroll row has no amount either. Blank = 38."),
 ]
 
@@ -86,6 +77,9 @@ class BUConfigurationPayload:
 
     # Cost assumptions (BU-level baselines)
     saudi_cost_premium: float | None = None
+    # Costs a family's payroll lacks (fractions 0-0.9; None = the tool's 0.20 / 0.30).
+    non_saudi_saving: float | None = None
+    outsourcing_saving: float | None = None
     outsource_cost_discount: float | None = None
     default_supplier_insurance: float | None = None
 
@@ -110,6 +104,8 @@ class BUConfigurationPayload:
             "ratio_overrides": dict(self.ratio_overrides),
             "driver_overrides": {k: list(v) for k, v in self.driver_overrides.items()},
             "saudi_cost_premium": self.saudi_cost_premium,
+            "non_saudi_saving": self.non_saudi_saving,
+            "outsourcing_saving": self.outsourcing_saving,
             "outsource_cost_discount": self.outsource_cost_discount,
             "default_supplier_insurance": self.default_supplier_insurance,
             "saudization_families": (
@@ -133,6 +129,8 @@ class BUConfigurationPayload:
                 k: list(v) for k, v in (payload.get("driver_overrides") or {}).items()
             },
             saudi_cost_premium=payload.get("saudi_cost_premium"),
+            non_saudi_saving=_optional_saving(payload.get("non_saudi_saving")),
+            outsourcing_saving=_optional_saving(payload.get("outsourcing_saving")),
             outsource_cost_discount=payload.get("outsource_cost_discount"),
             default_supplier_insurance=_optional_amount(payload.get("default_supplier_insurance")),
             saudization_families=_saudization_families_from_payload(payload.get("saudization_families")),
@@ -148,6 +146,8 @@ class BUConfigurationPayload:
             and not self.ratio_overrides
             and not self.driver_overrides
             and self.saudi_cost_premium is None
+            and self.non_saudi_saving is None
+            and self.outsourcing_saving is None
             and self.outsource_cost_discount is None
             and self.default_supplier_insurance is None
             and self.saudization_families is None
@@ -183,6 +183,14 @@ def _optional_amount(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return amount if amount >= 0 else None
+
+
+def _optional_saving(value: Any) -> float | None:
+    """A saved saving fraction (0 to MAX_COST_SAVING), or None when blank or out of range."""
+    amount = _optional_amount(value)
+    return amount if amount is not None and amount <= MAX_COST_SAVING else None
+
+
 _YES_VALUES = {"yes", "y", "true", "1", "x", "✓", "show"}
 _NO_VALUES = {"", "no", "n", "false", "0", "hide", "-"}
 
@@ -477,13 +485,13 @@ def _build_job_families_sheet(ws, config: BUConfigurationPayload):
 
 
 def _build_ratios_sheet(ws, config: BUConfigurationPayload):
-    ws.append(["Supervisor Family", "Value (e.g. 1:10)"])
+    ws.append(["Job Family", "Value (e.g. 1:10)"])
     _style_header_row(ws)
 
     if config.ratio_overrides:
-        # Filled config: show every canonical supervisor with the user's saved value
-        # (blank → uses the tool's default at engine time).
-        for family in sorted(MAXIMUM_RATIO_RULES.keys()):
+        # Filled config: every built-in supervisor family plus any other family the BU gave a
+        # ratio, with the saved value (blank → the tool's default at engine time).
+        for family in sorted(set(MAXIMUM_RATIO_RULES) | set(config.ratio_overrides)):
             saved = config.ratio_overrides.get(family)
             ws.append([family, saved if saved else ""])
     else:
@@ -499,7 +507,9 @@ def _build_ratios_sheet(ws, config: BUConfigurationPayload):
         "Fill this with your BU's data:\n"
         "1) For each supervisor family in your BU, set the max supervisor:worker "
         "ratio in the format 1:N (e.g. 1:10 = one supervisor for every 10 workers).\n"
-        "2) Replace the (example) rows and add one row per supervisor.\n"
+        "2) Any other Partially Outsourceable job family can have a ratio too: 1:N keeps "
+        "one of that family for every N workers its Drivers rows count. Give it Drivers rows.\n"
+        "3) Replace the (example) rows and add one row per family.\n"
         "Blank entries fall back to the tool's defaults."
     )
     ws["D1"].alignment = Alignment(wrap_text=True, vertical="top")
@@ -510,7 +520,7 @@ def _build_ratios_sheet(ws, config: BUConfigurationPayload):
 
 
 def _build_drivers_sheet(ws, config: BUConfigurationPayload):
-    ws.append(["Supervisor Family", "Activity", "Profession"])
+    ws.append(["Job Family", "Activity", "Profession"])
     _style_header_row(ws)
 
     if config.driver_overrides:
@@ -532,9 +542,9 @@ def _build_drivers_sheet(ws, config: BUConfigurationPayload):
     ws.column_dimensions["C"].width = 22
     ws["E1"] = (
         "Fill this with your BU's data:\n"
-        "1) For each supervisor family, list which (Activity, Profession) pairs from "
-        "your payroll count toward that supervisor's headcount.\n"
-        "2) Add one row per pair; the same supervisor can repeat across multiple rows.\n"
+        "1) For each family with a ratio (supervisors, or any Partially Outsourceable family), "
+        "list which (Activity, Profession) pairs from your payroll count toward its ratio.\n"
+        "2) Add one row per pair; the same family can repeat across multiple rows.\n"
         "3) Replace the (example) rows with your own.\n"
         "Blank entries fall back to the tool's defaults."
     )
@@ -550,6 +560,8 @@ def _build_cost_assumptions_sheet(ws, config: BUConfigurationPayload):
     _style_header_row(ws)
     value_lookup = {
         "Saudi pay premium": config.saudi_cost_premium,
+        "Non-Saudi saving": config.non_saudi_saving,
+        "Outsourcing saving": config.outsourcing_saving,
         "Outsource cost discount": config.outsource_cost_discount,
         "Default supplier insurance": config.default_supplier_insurance,
     }
@@ -724,14 +736,26 @@ def _parse_outsourceability(ws, config: BUConfigurationPayload, errors: list[str
         config.outsourceability_overrides[family] = value
 
 
+def _known_job_families(config: BUConfigurationPayload) -> set[str]:
+    """Job families a Ratios or Drivers row may name: the tool's own, and every family this
+    configuration's Job Families sheet (or outsourceability rows) uses."""
+    return (
+        set(MAXIMUM_RATIO_RULES)
+        | set(OUTSOURCEABILITY_RULES)
+        | set(config.job_family_mapping.values())
+        | set(config.outsourceability_overrides)
+    )
+
+
 def _parse_ratios(ws, config: BUConfigurationPayload, errors: list[str]):
+    known = _known_job_families(config)
     for row in ws.iter_rows(min_row=2, values_only=True):
         family = _cell_text(row[0] if len(row) > 0 else "")
         value = _cell_text(row[1] if len(row) > 1 else "")
         if not family or not value or _is_example_value(family):
             continue
-        if family not in MAXIMUM_RATIO_RULES:
-            errors.append(f"Ratios: unknown supervisor family '{family}' (typo?)")
+        if family not in known:
+            errors.append(f"Ratios: unknown job family '{family}' (typo? It must match the Job Families sheet)")
             continue
         if not RATIO_PATTERN.match(value):
             errors.append(
@@ -742,15 +766,15 @@ def _parse_ratios(ws, config: BUConfigurationPayload, errors: list[str]):
 
 
 def _parse_drivers(ws, config: BUConfigurationPayload, errors: list[str]):
-    valid_supervisors = set(DRIVER_SUPERVISORS)
+    known = _known_job_families(config)
     for row in ws.iter_rows(min_row=2, values_only=True):
         family = _cell_text(row[0] if len(row) > 0 else "")
         activity = _cell_text(row[1] if len(row) > 1 else "")
         profession = _cell_text(row[2] if len(row) > 2 else "")
         if not family or _is_example_value(family):
             continue
-        if family not in valid_supervisors:
-            errors.append(f"Drivers: unknown supervisor family '{family}' (typo?)")
+        if family not in known:
+            errors.append(f"Drivers: unknown job family '{family}' (typo? It must match the Job Families sheet)")
             continue
         if not activity and not profession:
             continue
@@ -785,6 +809,16 @@ def _parse_cost_assumptions(ws, config: BUConfigurationPayload, errors: list[str
                 )
                 continue
             config.saudi_cost_premium = value
+        elif key_normalized in ("non-saudi saving", "outsourcing saving"):
+            if value < 0.0 or value > MAX_COST_SAVING:
+                errors.append(
+                    f"Cost Assumptions: '{key}' must be between 0 and {MAX_COST_SAVING} (got {value})"
+                )
+                continue
+            if key_normalized == "non-saudi saving":
+                config.non_saudi_saving = value
+            else:
+                config.outsourcing_saving = value
         elif key_normalized == "outsource cost discount":
             if value < 0.0 or value > 1.0:
                 errors.append(

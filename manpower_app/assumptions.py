@@ -34,8 +34,8 @@ def build_assumptions_catalog() -> dict[str, Any]:
     * ``maximum_ratio_rules`` — supervisor:worker ratios used to derive minimum-headcount.
     * ``default_optimization_settings`` — defaults applied to ``OptimizationSettings`` if
       the user does not override them in the UI.
-    * ``cost_assumptions`` — magic numbers in the cost model (overtime rate, Saudi
-      premium, service-fee cap, fallback multipliers).
+    * ``cost_assumptions`` — how costs are built and the assumptions for costs a payroll
+      lacks (Saudi premium, non-Saudi saving, outsourcing saving).
     * ``input_format`` — required workbook structure and how the tool detects nationality
       and tenure.
     * ``risk_formula`` — the risk-adjusted minimum-headcount formula.
@@ -143,7 +143,7 @@ def _default_settings_section() -> list[dict[str, Any]]:
             "key": "management_saudization_rate",
             "default": 0.35,
             "unit": "ratio",
-            "description": "Minimum Saudi share of in-house Executive Management roles.",
+            "description": "Minimum Saudi share of in-house Management roles.",
         },
         {
             "key": "tenure_threshold_years",
@@ -160,44 +160,67 @@ def _default_settings_section() -> list[dict[str, Any]]:
 def _cost_assumptions_section() -> list[dict[str, Any]]:
     return [
         {
-            "name": "Overtime cost rate",
-            "value": "50 SAR per O.T. hour",
-            "description": "When the workbook has an 'O.T Hrs' column, the tool adds 50 SAR per hour to each in-house employee's monthly cost.",
-            "implemented_in": "manpower_app/service.py (overtime cost section)",
+            "name": "In-house cost per employee",
+            "value": "Sum of the Inhouse sheet's cost columns (fully loaded), including Value O.T (SAR) and Paid Before",
+            "description": (
+                "Each in-house employee's monthly cost is the sum of the standard cost columns "
+                "(manpower_app/payroll_schema.py) plus any Extra Cost columns. Total Paid and "
+                "Total Unpaid are not used for it, so Paid Before and overtime come on top of them."
+            ),
+            "implemented_in": "manpower_app/costs.py:calculate_inhouse_fully_loaded_employee_cost",
         },
         {
-            "name": "Saudi cost premium",
-            "value": "Saudi cost = 1.20 × non-Saudi cost (default; set on the Inputs screen)",
+            "name": "Saudi labor fully loaded cost premium",
+            "value": "Saudi cost = 1.20 x non-Saudi cost (default; Inputs screen, BU configuration)",
             "description": (
-                "The fully-loaded cost split assumes Saudis cost 10% more than non-Saudis "
-                "in-house when computing per-employee averages from blended workbook data. "
-                "Editable per-run via the 'saudi_cost_premium' setting in the Custom assumptions "
-                "section of the scenario controls."
+                "Each family's in-house cost is split into Saudi and non-Saudi with this premium, "
+                "unless the payroll-cost switch uses the family's own payroll ratio. A family with "
+                "no Saudis in-house gets its Saudi cost from its non-Saudi cost this way."
             ),
             "implemented_in": "manpower_app/costs.py:calculate_inhouse_cost_split",
             "user_overridable": True,
         },
         {
-            "name": "Outsource cost vs. in-house non-Saudi",
-            "value": "Workbook-derived by default; user can override as a fraction (1 - discount) of non-Saudi in-house cost",
+            "name": "Non-Saudi saving",
+            "value": "20% (default; Inputs screen, BU configuration)",
             "description": (
-                "By default, the unit cost of an outsourced FTE comes from the subcontractor "
-                "sheet (basic, housing, insurance, service fee, etc). Per-run, the user can "
-                "set 'outsource_cost_discount' to replace the workbook value with a fraction "
-                "of the non-Saudi in-house cost — useful for what-if analysis when the "
-                "workbook costs are not representative of negotiated terms."
+                "For a family with Saudis but no non-Saudis in-house, a non-Saudi is assumed to cost "
+                "this much less than a Saudi."
+            ),
+            "implemented_in": "manpower_app/service.py:fill_missing_costs",
+            "user_overridable": True,
+        },
+        {
+            "name": "Outsourcing saving",
+            "value": "30% (default; Inputs screen, BU configuration)",
+            "description": (
+                "For a family with no outsourced workers, outsourcing is assumed to cost this much "
+                "less than a Saudi in-house employee. A family with no in-house staff works back "
+                "from its outsourced cost: Saudi = outsourced / (1 - saving), non-Saudi from the "
+                "non-Saudi saving."
+            ),
+            "implemented_in": "manpower_app/service.py:fill_missing_costs",
+            "user_overridable": True,
+        },
+        {
+            "name": "Outsource cost discount",
+            "value": "Off by default (BU configuration)",
+            "description": (
+                "When set, replaces every family's outsourced cost, including the payroll's, with "
+                "the in-house non-Saudi cost minus this fraction."
             ),
             "implemented_in": "manpower_app/service.py:prepare_model_data (outsource discount override)",
             "user_overridable": True,
         },
         {
-            "name": "Service-fee negotiated cap",
-            "value": "500 SAR per outsourced FTE",
+            "name": "Outsourced cost capped at in-house non-Saudi",
+            "value": "Rule for Fully / Partially Outsourceable families",
             "description": (
-                "Under the 'negotiated_rates' scenario, outsource service fees per FTE are capped at 500 SAR "
-                "(the typical negotiated ceiling). The original (non-negotiated) fee is uncapped."
+                "Where the payroll's outsourced cost is above the in-house non-Saudi cost, the model "
+                "uses the in-house non-Saudi cost, and puts the in-house non-Saudi cost 1 SAR above "
+                "it, so the family's outsourceability decides rather than price."
             ),
-            "implemented_in": "manpower_app/service.py (Service_Fee_Negotiated)",
+            "implemented_in": "manpower_app/costs.py:cap_outsourced_at_inhouse, bump_inhouse_non_saudi_above_outsourced",
         },
         {
             "name": "Outsourced insurance",
@@ -209,15 +232,6 @@ def _cost_assumptions_section() -> list[dict[str, Any]]:
                 "class), the configuration's Default supplier insurance applies."
             ),
             "implemented_in": "manpower_app/suppliers.py:apply_supplier_terms",
-        },
-        {
-            "name": "Fallback in-house cost when no in-house exist",
-            "value": "1.20 × Avg Cost Outsourced",
-            "description": (
-                "For job families with no current in-house workers (so no average cost can be computed), "
-                "the tool estimates the fully-loaded in-house cost as 120% of the outsourced unit cost."
-            ),
-            "implemented_in": "manpower_app/service.py (Fully Loaded Cost per In-house Employee fallback)",
         },
     ]
 

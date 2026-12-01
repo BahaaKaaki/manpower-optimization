@@ -95,6 +95,8 @@ async function mergeActiveBUConfiguration(
   };
 }
 import {
+  DEFAULT_NON_SAUDI_SAVING,
+  DEFAULT_OUTSOURCING_SAVING,
   DEFAULT_SAUDI_COST_PREMIUM,
   buConfigKey,
   ensureMgicConfiguration,
@@ -134,6 +136,8 @@ const defaultSettings: Settings = {
   high_performer_threshold: 4.0,
   saudi_cost_premium: DEFAULT_SAUDI_COST_PREMIUM,
   use_payroll_saudi_costs: false,
+  non_saudi_saving: DEFAULT_NON_SAUDI_SAVING,
+  outsourcing_saving: DEFAULT_OUTSOURCING_SAVING,
   outsource_cost_discount: null,
   max_ratio_overrides: {},
   optimization_mode: "current",
@@ -193,10 +197,15 @@ export default function App() {
   // Fields of the "Saudization by Job Family" block, chosen by the active BU's configuration.
   const [saudizationFields, setSaudizationFields] = useState<SaudizationField[]>(DEFAULT_SAUDIZATION_FIELDS);
   const appliedSaudizationSignature = useRef(saudizationFieldsSignature(DEFAULT_SAUDIZATION_FIELDS));
-  // The Saudi premium the active BU's configuration starts the Inputs screen with; the screen
-  // value is reset only when this changes, so closing the panel keeps on-screen edits.
+  // The cost assumptions (Saudi premium, non-Saudi and outsourcing savings) the active BU's
+  // configuration starts the Inputs screen with; the screen values are reset only when these
+  // change, so closing the panel keeps on-screen edits.
   const appliedPremiumRef = useRef<string | null>(null);
   const [configuredPremium, setConfiguredPremium] = useState<number | null>(null);
+  const [configuredSavings, setConfiguredSavings] = useState<{ nonSaudi: number | null; outsourcing: number | null }>({
+    nonSaudi: null,
+    outsourcing: null,
+  });
   // The settings the last run actually used (the BU's values included), for saved scenarios.
   const [lastRunSettings, setLastRunSettings] = useState<Settings | null>(null);
   // Which BU and mapping tables the payroll on screen was read with (null = no payroll).
@@ -275,13 +284,24 @@ export default function App() {
       stored = await upgradeOldDefaultPremium(bu, stored);
       if (cancelled) return;
       setConfiguredPremium(stored?.saudi_cost_premium ?? null);
+      setConfiguredSavings({
+        nonSaudi: stored?.non_saudi_saving ?? null,
+        outsourcing: stored?.outsourcing_saving ?? null,
+      });
       // The configuration decides which Saudization fields show. Reset their values only
       // when the list itself changed, so closing the panel doesn't wipe on-screen edits.
       const premium = stored?.saudi_cost_premium ?? DEFAULT_SAUDI_COST_PREMIUM;
-      const premiumKey = `${bu}:${premium}`;
+      const nonSaudiSaving = stored?.non_saudi_saving ?? DEFAULT_NON_SAUDI_SAVING;
+      const outsourcingSaving = stored?.outsourcing_saving ?? DEFAULT_OUTSOURCING_SAVING;
+      const premiumKey = `${bu}:${premium}:${nonSaudiSaving}:${outsourcingSaving}`;
       if (premiumKey !== appliedPremiumRef.current) {
         appliedPremiumRef.current = premiumKey;
-        setSettings((current) => ({ ...current, saudi_cost_premium: premium }));
+        setSettings((current) => ({
+          ...current,
+          saudi_cost_premium: premium,
+          non_saudi_saving: nonSaudiSaving,
+          outsourcing_saving: outsourcingSaving,
+        }));
       }
       const fields = saudizationFieldsFromConfig(stored);
       const signature = saudizationFieldsSignature(fields);
@@ -747,8 +767,9 @@ export default function App() {
           settings={lastRunSettings ?? settings}
           payrollFile={uploadInfo?.filename ?? null}
           onUseScenarioSettings={(saved) => {
-            // Keep the families defined in the app; take every assumption from the scenario.
-            setSettings((current) => ({ ...saved, custom_families: current.custom_families }));
+            // Keep the families defined in the app; take every assumption from the scenario (an
+            // assumption the scenario predates keeps its value on screen).
+            setSettings((current) => ({ ...current, ...saved, custom_families: current.custom_families }));
             setActiveStage("ready");
             setStatus("Scenario settings loaded - run to see the result");
           }}
@@ -792,6 +813,8 @@ export default function App() {
               hasTenureColumn={Boolean(uploadInfo.tenure_source_column)}
               saudizationFields={saudizationFields}
               configuredSaudiPremium={configuredPremium}
+              configuredNonSaudiSaving={configuredSavings.nonSaudi}
+              configuredOutsourcingSaving={configuredSavings.outsourcing}
             />
           ) : null}
 

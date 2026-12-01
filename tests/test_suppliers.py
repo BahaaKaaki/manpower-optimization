@@ -12,7 +12,7 @@ import openpyxl
 
 from manpower_app.bu_config_io import BUConfigurationPayload, build_workbook, parse_workbook
 from manpower_app.payroll_template import build_payroll_template
-from manpower_app.service import OptimizationSettings, process_workbook, run_optimization, supplier_headroom_frame
+from manpower_app.service import OptimizationSettings, process_workbook, run_optimization
 from manpower_app.suppliers import MGIC_SUPPLIERS, mgic_supplier_rows, supplier_book_from_config
 
 INHOUSE = ["No", "Location", "Profession", "Nationality", "Total Paid", "Total Unpaid",
@@ -205,16 +205,6 @@ class SupplierCostTests(unittest.TestCase):
         risk = float(payload["data"].set_index("Job Family").loc["Skilled Labor", "Risk Factor"])
         self.assertAlmostEqual(risk, (10 * 0.2 + 10 * 0.25) / 20)
 
-    def test_supplier_headroom_per_family_and_supplier(self):
-        payload = run_optimization(self.with_terms, OptimizationSettings())
-        frame = supplier_headroom_frame(self.with_terms, payload["data"]).set_index("Supplier")
-        self.assertEqual(int(frame.loc["Ewan", "Workers"]), 10)
-        self.assertEqual(frame.loc["Ewan", "Max Service Charge"], 4200 - 2750 - 40)
-        self.assertEqual(frame.loc["Ewan", "Headroom"], 4200 - 2750 - 40 - 650)
-        self.assertEqual(frame.loc["Arco", "Headroom"], 4200 - 2750 - 38 - 100)
-        workbook = openpyxl.load_workbook(io.BytesIO(payload["export_bytes"]))
-        self.assertIn("Supplier Headroom", workbook.sheetnames)
-
 
 class ApiTests(unittest.TestCase):
     def setUp(self):
@@ -254,8 +244,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(kept.json()["suppliers"]["unused_suppliers"], ["Mahara"])
         run = self.client.post("/optimization/run", json={})
         self.assertEqual(run.status_code, 200, run.text)
-        self.assertEqual({row["Supplier"] for row in run.json()["supplier_headroom"]}, {"Ewan", "Arco"})
-        self.assertIn("supplier_headroom", self.client.get("/optimization/results").json())
+        # Supplier costs stay out of the results (they're not shown to the client).
+        self.assertNotIn("supplier_headroom", run.json())
 
         # ... and re-reading with a configuration that has none clears them.
         cleared = self.client.post(

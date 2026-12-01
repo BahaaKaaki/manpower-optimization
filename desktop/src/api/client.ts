@@ -283,6 +283,8 @@ export type BUConfigurationImportResponse = {
     ratio_overrides: Record<string, string>;
     driver_overrides: Record<string, { activity: string; profession: string }[]>;
     saudi_cost_premium: number | null;
+    non_saudi_saving?: number | null;
+    outsourcing_saving?: number | null;
     outsource_cost_discount: number | null;
     saudization_families?: { family: string; rate: number }[] | null;
   };
