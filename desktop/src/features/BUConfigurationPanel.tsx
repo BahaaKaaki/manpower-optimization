@@ -558,12 +558,13 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
                     <th>Activity · Profession</th>
                     <th>Job Family</th>
                     <th>Outsourceability</th>
+                    <th>Max outsourced share</th>
                   </tr>
                 </thead>
                 <tbody>
                   {jobFamilyMappingRows.length === 0 ? (
                     <tr>
-                      <td colSpan={3} className="bu-config-empty-row">
+                      <td colSpan={4} className="bu-config-empty-row">
                         No job-family mapping configured.
                       </td>
                     </tr>
@@ -574,6 +575,11 @@ export function BUConfigurationPanel({ buCode, buName, onClose, onSaved }: Props
                         <td className="bu-config-active">{family}</td>
                         <td className="bu-config-active">
                           {config.outsourceability_overrides[family] ?? ""}
+                        </td>
+                        <td className="bu-config-active">
+                          {config.max_outsourced_share?.[family] != null
+                            ? `${Math.round((config.max_outsourced_share[family] ?? 0) * 100)}%`
+                            : ""}
                         </td>
                       </tr>
                     ))

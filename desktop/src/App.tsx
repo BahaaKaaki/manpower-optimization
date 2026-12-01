@@ -82,12 +82,14 @@ async function mergeActiveBUConfiguration(
     // The override fields below ride along as extra properties on the API request shape
     // (manpower_api/app.py:OptimizationSettingsRequest accepts them directly).
     outsourceability_overrides: config.outsourceability_overrides,
+    max_outsourced_share_overrides: config.max_outsourced_share ?? {},
     activity_mapping: config.activity_mapping ?? {},
     profession_mapping: config.profession_mapping ?? {},
     job_family_mapping: config.job_family_mapping ?? {},
     driver_overrides: config.driver_overrides,
   } as Settings & {
     outsourceability_overrides: Record<string, string>;
+    max_outsourced_share_overrides: Record<string, number>;
     activity_mapping: Record<string, string>;
     profession_mapping: Record<string, string>;
     job_family_mapping: Record<string, string>;
@@ -116,6 +118,7 @@ function scenarioSettings(merged: Settings): Settings {
     "job_family_mapping",
     "driver_overrides",
     "outsourceability_overrides",
+    "max_outsourced_share_overrides",
   ]) {
     delete copy[key];
   }

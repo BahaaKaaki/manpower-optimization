@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import date
 from dataclasses import dataclass, field
 from typing import Any, BinaryIO
@@ -57,6 +58,7 @@ from manpower_app.ratios import (
     calculate_partial_config_minimum,
     load_ratio_rules,
     lookup_ratio_rule,
+    parse_ratio_denominator,
 )
 from manpower_app.results import build_optimized_results
 from manpower_app.rules import (
@@ -162,6 +164,9 @@ class OptimizationSettings:
     # Batch-2 per-BU configuration overrides. Empty defaults preserve historical behavior.
     outsourceability_overrides: dict[str, str] = field(default_factory=dict)
     driver_overrides: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    # Job Families sheet: {family: 0-1}, the most of a Partially Outsourceable family's
+    # headcount that may be outsourced (see outsourced_share_cap).
+    max_outsourced_share_overrides: dict[str, float] = field(default_factory=dict)
     # Per-BU mapping pipeline overrides (sourced from the BU's Excel). Carried on the
     # settings object so they flow through prepare_model_data and run_optimization;
     # process_workbook uses them on the first pass via separate kwargs at upload time.
@@ -214,6 +219,27 @@ def resolve_family_saudization_rates(settings: OptimizationSettings) -> dict[str
         normalize_lookup_text(family): rate
         for family, rate in family_saudization_rates_by_name(settings).items()
     }
+
+
+def outsourced_share_cap(row) -> int | None:
+    """The most people a Partially Outsourceable family may outsource under its max
+    outsourced share (BU configuration, Job Families sheet), or None when it has none."""
+    if row.get("Outsourceability Type") != "Partially Outsourceable":
+        return None
+    share = row.get("Max Outsourced Share")
+    if share is None or pd.isna(share):
+        return None
+    total = int(safe_numeric(row.get("Current Headcount")))
+    # floor: the share is a ceiling (1e-9 absorbs float noise such as 0.29 x 100).
+    return max(0, min(total, math.floor(max(0.0, min(1.0, safe_numeric(share))) * total + 1e-9)))
+
+
+def _has_ratio_rule(row) -> bool:
+    """True when a family's minimum comes from a ratio and drivers."""
+    if pd.isna(row.get("Driver Value")):
+        return False
+    denominator = parse_ratio_denominator(row.get("Maximum Ratio"))
+    return not pd.isna(denominator) and safe_numeric(denominator) > 0
 
 
 # Where a family's in-house and outsourced costs come from: its payroll, the cost assumptions
@@ -1058,6 +1084,16 @@ def prepare_model_data(
             lambda row: active_outsourceability.get(row["Job Family"], row["Outsourceability Type"]),
             axis=1,
         )
+    # Max outsourced share per family (Job Families sheet); applies to Partially Outsourceable
+    # families only (outsourced_share_cap).
+    shares = {
+        str(family).strip(): max(0.0, min(1.0, safe_numeric(share)))
+        for family, share in (settings.max_outsourced_share_overrides or {}).items()
+        if str(family).strip() and share is not None and not pd.isna(share)
+    }
+    data["Max Outsourced Share"] = (
+        data["Job Family"].map(shares) if shares and not data.empty else pd.Series(float("nan"), index=data.index)
+    )
     if settings.driver_overrides:
         mapped_workforce_df = pd.concat(
             [
@@ -1126,6 +1162,10 @@ def prepare_model_data(
                 spec.partial_config,
                 workbook_pairs_df,
             )
+        share_cap = outsourced_share_cap(row)
+        if share_cap is not None and not _has_ratio_rule(row):
+            # No ratio: the max outsourced share replaces today's mix as the limit.
+            return int(safe_numeric(row["Current Headcount"])) - share_cap
         return calculate_minimum_headcount_needed(
             row["Current Headcount"],
             row["Outsourceability Type"],
@@ -1134,8 +1174,16 @@ def prepare_model_data(
             row.get("Current In-House Count", 0),
         )
 
+    def _row_outsourced_v1(row) -> int:
+        outsourced = int(calculate_outsourced_v1(row, row["Risk Factor"]))
+        share_cap = outsourced_share_cap(row)
+        if share_cap is None:
+            return outsourced
+        # With a ratio both limits apply; without one the share alone sets the limit.
+        return min(outsourced, share_cap) if _has_ratio_rule(row) else share_cap
+
     data["Minimum Headcount Needed"] = data.apply(_row_minimum, axis=1)
-    data["Outsourced v1"] = data.apply(lambda row: calculate_outsourced_v1(row, row["Risk Factor"]), axis=1)
+    data["Outsourced v1"] = data.apply(_row_outsourced_v1, axis=1) if not data.empty else 0
     data["In-house v1"] = data.apply(
         lambda row: max(0, int(safe_numeric(row["Current Headcount"])) - int(safe_numeric(row["Outsourced v1"]))),
         axis=1,
@@ -1659,6 +1707,11 @@ def build_summary_data(
         if rate > 0:
             summary_data["Metric"].append(f"Saudization Required - {family} (%)")
             summary_data["Value"].append(f"{rate * 100:.2f}")
+    # Max outsourced shares from the BU configuration (Partially Outsourceable families).
+    for family, share in sorted((settings.max_outsourced_share_overrides or {}).items()):
+        if str(family).strip() and share is not None:
+            summary_data["Metric"].append(f"Max Outsourced Share - {str(family).strip()} (%)")
+            summary_data["Value"].append(f"{max(0.0, min(1.0, safe_numeric(share))) * 100:.0f}")
     # Standard cost columns the payroll lacked (they counted as 0).
     missing_columns = metadata.get("missing_cost_columns") or {}
     for sheet, label in (("inhouse", "In-house"), ("subcontractor", "Outsourced")):
