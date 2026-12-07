@@ -74,9 +74,6 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(int(engineer["Outsourced v1"]), 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class MaxOutsourcedShareTests(unittest.TestCase):
     """Job Families sheet, Max Outsourced Share: the most of a Partially Outsourceable family's
@@ -201,3 +198,69 @@ class MaxOutsourcedShareConfigurationTests(unittest.TestCase):
         client.headers.update({"Authorization": f"Bearer {auth.issue_token()}"})
         response = client.post("/optimization/run", json={"max_outsourced_share_overrides": {"Engineer": 1.5}})
         self.assertEqual(response.status_code, 422)
+
+
+class RatioTypedInExcelTests(unittest.TestCase):
+    """Excel turns 1:30 typed into a General cell into a time (1 hour 30 minutes). The import
+    reads it back as 1:30, and downloaded configurations keep the Ratios Value column as Text."""
+
+    def _parse_with_engineer_ratio(self, value, number_format="h:mm"):
+        import openpyxl
+
+        config = BUConfigurationPayload(
+            outsourceability_overrides={"Engineer": "Partially Outsourceable"},
+            ratio_overrides={"Quarries Foreman": "1:15"},
+        )
+        workbook = openpyxl.load_workbook(io.BytesIO(build_workbook("MGIC", "MGIC", config)))
+        sheet = workbook["Ratios"]
+        sheet.append(["Engineer", value])
+        sheet.cell(row=sheet.max_row, column=2).number_format = number_format
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        return parse_workbook(buffer.getvalue())
+
+    def test_ratios_excel_turned_into_times_read_back_as_ratios(self):
+        import datetime
+
+        cases = [
+            (datetime.time(1, 30), "1:30"),
+            (datetime.time(1, 5), "1:5"),
+            (datetime.time(2, 40), "1:100"),  # 1:100 carried into the hours
+            (datetime.time(17, 40), "1:1000"),
+            (datetime.timedelta(hours=1, minutes=45), "1:45"),
+        ]
+        for value, expected in cases:
+            parsed, errors = self._parse_with_engineer_ratio(value)
+            self.assertEqual(errors, [], value)
+            self.assertEqual(parsed.ratio_overrides["Engineer"], expected, value)
+
+    def test_text_numbers_and_spaces_are_read_too(self):
+        for value, expected in (("1:30", "1:30"), (" 1 : 30 ", "1:30"), (30, "1:30"), (0.0625, "1:30")):
+            parsed, errors = self._parse_with_engineer_ratio(value, number_format="General")
+            self.assertEqual(errors, [], value)
+            self.assertEqual(parsed.ratio_overrides["Engineer"], expected, value)
+
+    def test_a_value_that_is_not_a_ratio_says_how_to_fix_it(self):
+        _, errors = self._parse_with_engineer_ratio("one per thirty", number_format="General")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("must be of the form 1:N, for example 1:30", errors[0])
+        self.assertIn("format the Value column as Text", errors[0])
+
+    def test_downloaded_configurations_keep_ratio_cells_as_text(self):
+        import openpyxl
+
+        config = BUConfigurationPayload(ratio_overrides={"Engineer": "1:30", "Quarries Foreman": "1:15"})
+        sheet = openpyxl.load_workbook(io.BytesIO(build_workbook("MGIC", "MGIC", config)))["Ratios"]
+        values = {row[0].value: row[1] for row in sheet.iter_rows(min_row=2) if row[0].value}
+        self.assertEqual(values["Engineer"].value, "1:30")
+        self.assertEqual(values["Engineer"].number_format, "@")
+        # Empty rows below the list are Text too, for families added later.
+        self.assertEqual(sheet.cell(row=sheet.max_row, column=2).number_format, "@")
+        self.assertGreater(sheet.max_row, len(values) + 50)
+        parsed, errors = parse_workbook(build_workbook("MGIC", "MGIC", config))
+        self.assertEqual(errors, [])
+        self.assertEqual(parsed.ratio_overrides["Engineer"], "1:30")
+
+
+if __name__ == "__main__":
+    unittest.main()

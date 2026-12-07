@@ -23,6 +23,7 @@ back to the engine's hardcoded defaults.
 
 from __future__ import annotations
 
+import datetime as _dt
 import io
 import re
 from dataclasses import dataclass, field
@@ -55,9 +56,9 @@ RATIO_PATTERN = re.compile(r"^\s*1\s*:\s*\d+\s*$")
 
 COST_ASSUMPTIONS = [
     ("Saudi pay premium", "How much more Saudi employees cost than non-Saudis (e.g. 1.20 = 20% more). Must be between 1.0 and 3.0. Blank = use the tool's default (1.20). This is the starting value of the Saudi Labor Fully Loaded Cost Premium on the Inputs screen, where it can still be changed per run."),
-    ("Non-Saudi saving", "For job families with Saudis but no non-Saudis in-house in the payroll: how much cheaper a non-Saudi employee is assumed to be than a Saudi (e.g. 0.20 = 20% cheaper). Between 0 and 0.9. Blank = 0.20. Starting value on the Inputs screen, where it can still be changed per run."),
-    ("Outsourcing saving", "For job families with no outsourced workers in the payroll: how much cheaper outsourcing is assumed to be than a Saudi in-house employee (e.g. 0.30 = 30% cheaper). Families with no in-house staff work back from their outsourced cost the same way. Between 0 and 0.9. Blank = 0.30. Starting value on the Inputs screen, where it can still be changed per run."),
-    ("Outsource cost discount", "Optional. Replaces EVERY family's outsourced cost, including the payroll's, with the in-house non-Saudi cost minus this fraction (between 0.0 and 1.0). Blank = outsourced costs come from the payroll (and the Outsourcing saving where the payroll has none)."),
+    ("Non-Saudi saving", "For job families with Saudis but no non-Saudis in-house in the payroll: how much cheaper a non-Saudi employee is assumed to be than a Saudi (e.g. 20%). Between 0% and 90%. Blank = 20%. Starting value on the Inputs screen, where it can still be changed per run."),
+    ("Outsourcing saving", "For job families with no outsourced workers in the payroll: how much cheaper outsourcing is assumed to be than a Saudi in-house employee (e.g. 30%). Families with no in-house staff work back from their outsourced cost the same way. Between 0% and 90%. Blank = 30%. Starting value on the Inputs screen, where it can still be changed per run."),
+    ("Outsource cost discount", "Optional. Replaces EVERY family's outsourced cost, including the payroll's, with the in-house non-Saudi cost minus this share (e.g. 20%). Blank = outsourced costs come from the payroll (and the Outsourcing saving where the payroll has none)."),
     ("Default supplier insurance", "Monthly insurance per outsourced worker (SAR) for a supplier with no Insurance amount in the Suppliers sheet, when the payroll row has no amount either. Blank = 38."),
 ]
 
@@ -517,6 +518,10 @@ def _build_ratios_sheet(ws, config: BUConfigurationPayload):
         _append_example_row(ws, "(example) Quarries Foreman", "1:15")
         _append_example_row(ws, "(example) Factory Supervisor", "1:20")
 
+    # Text cells, so a ratio typed as 1:30 stays 1:30 instead of becoming a time in Excel.
+    for row_number in range(2, ws.max_row + 101):
+        ws.cell(row=row_number, column=2).number_format = "@"
+
     ws.column_dimensions["A"].width = 28
     ws.column_dimensions["B"].width = 22
     ws["D1"] = (
@@ -669,6 +674,47 @@ def _cell_text(value: Any) -> str:
     return str(value).strip()
 
 
+_EXCEL_EPOCH = _dt.datetime(1899, 12, 30)
+
+
+def _ratio_text(value: Any) -> tuple[str, str]:
+    """A Ratios cell as '1:N' text, and how it showed in the file (for an error message).
+
+    Excel turns 1:30 typed into a General cell into a time (1 hour 30 minutes), so the cell
+    holds a time, not text. Every ratio starts with 1, so a time of 1 hour and N minutes reads
+    back as 1:N (Excel may carry a large N into the hours: 1:100 shows as 2:40, still 1:100).
+    A bare whole number N is taken as 1:N. Anything else is returned as it shows,
+    for the format check to report."""
+    if value is None or isinstance(value, bool):
+        return ("" if value is None else str(value)), ""
+    if isinstance(value, str):
+        return value.strip(), value.strip()
+    minutes: float | None = None
+    if isinstance(value, _dt.datetime):
+        minutes = (value - _EXCEL_EPOCH).total_seconds() / 60
+    elif isinstance(value, _dt.time):
+        minutes = value.hour * 60 + value.minute + value.second / 60
+    elif isinstance(value, _dt.timedelta):
+        minutes = value.total_seconds() / 60
+    elif isinstance(value, (int, float)):
+        number = float(value)
+        if number >= 1 and number.is_integer():
+            return f"1:{int(number)}", f"{int(number)}"
+        if 0 < number < 1:
+            minutes = number * 24 * 60  # an Excel time kept as a fraction of a day
+        else:
+            return f"{number:g}", f"{number:g}"
+    if minutes is None:
+        shown = str(value).strip()
+        return shown, shown
+    whole = round(minutes)
+    shown = f"{whole // 60}:{whole % 60:02d}"
+    # 1 hour = the leading 1; the rest = N (Excel may carry 1:100 over to 2:40).
+    if abs(minutes - whole) < 1e-6 and whole > 60:
+        return f"1:{whole - 60}", shown
+    return shown, shown
+
+
 def _is_example_value(value: str) -> bool:
     """Skeleton sheets include italic placeholder rows that start with '(example)'.
     The parser must ignore them so the consultant's empty BU doesn't end up with
@@ -792,7 +838,7 @@ def _parse_ratios(ws, config: BUConfigurationPayload, errors: list[str]):
     known = _known_job_families(config)
     for row in ws.iter_rows(min_row=2, values_only=True):
         family = _cell_text(row[0] if len(row) > 0 else "")
-        value = _cell_text(row[1] if len(row) > 1 else "")
+        value, shown = _ratio_text(row[1] if len(row) > 1 else None)
         if not family or not value or _is_example_value(family):
             continue
         if family not in known:
@@ -800,7 +846,8 @@ def _parse_ratios(ws, config: BUConfigurationPayload, errors: list[str]):
             continue
         if not RATIO_PATTERN.match(value):
             errors.append(
-                f"Ratios: '{family}' value must be of the form '1:N' (got '{value}')"
+                f"Ratios: '{family}' value must be of the form 1:N, for example 1:30 (got '{shown}'). "
+                "If Excel changed it into a time, format the Value column as Text and type it again."
             )
             continue
         config.ratio_overrides[family] = value.replace(" ", "")
@@ -825,6 +872,9 @@ def _parse_drivers(ws, config: BUConfigurationPayload, errors: list[str]):
         })
 
 
+_PERCENT_KNOBS = frozenset({"non-saudi saving", "outsourcing saving", "outsource cost discount"})
+
+
 def _parse_cost_assumptions(ws, config: BUConfigurationPayload, errors: list[str]):
     """Parses both the new 'Cost Assumptions' sheet and the legacy 'Engine Knobs' sheet.
     Accepts both 'Saudi pay premium' and the legacy 'Saudi cost premium' label."""
@@ -837,12 +887,19 @@ def _parse_cost_assumptions(ws, config: BUConfigurationPayload, errors: list[str
             value_raw = None
         if value_raw is None:
             continue
-        try:
-            value = float(value_raw)
-        except (TypeError, ValueError):
-            errors.append(f"Cost Assumptions: '{key}' value must be a number (got '{value_raw}')")
-            continue
         key_normalized = key.lower().strip()
+        if key_normalized in _PERCENT_KNOBS:
+            # Shares of a cost: 30%, 0.3 and 30 all mean 30%, as in the other sheets.
+            value, problem = _parse_saudization_rate(value_raw)
+            if problem:
+                errors.append(f"Cost Assumptions: '{key}' must be a percentage like 30% (got '{value_raw}')")
+                continue
+        else:
+            try:
+                value = float(value_raw)
+            except (TypeError, ValueError):
+                errors.append(f"Cost Assumptions: '{key}' value must be a number (got '{value_raw}')")
+                continue
         if key_normalized in ("saudi pay premium", "saudi cost premium"):
             if value < 1.0 or value > 3.0:
                 errors.append(
@@ -853,7 +910,7 @@ def _parse_cost_assumptions(ws, config: BUConfigurationPayload, errors: list[str
         elif key_normalized in ("non-saudi saving", "outsourcing saving"):
             if value < 0.0 or value > MAX_COST_SAVING:
                 errors.append(
-                    f"Cost Assumptions: '{key}' must be between 0 and {MAX_COST_SAVING} (got {value})"
+                    f"Cost Assumptions: '{key}' must be between 0% and {MAX_COST_SAVING:.0%} (got {value:.0%})"
                 )
                 continue
             if key_normalized == "non-saudi saving":
