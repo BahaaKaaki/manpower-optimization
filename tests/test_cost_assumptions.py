@@ -165,9 +165,18 @@ class ConfigurationTests(unittest.TestCase):
 
         workbook = openpyxl.load_workbook(io.BytesIO(build_workbook("MGIC", "MGIC", BUConfigurationPayload())))
         sheet = workbook["Cost Assumptions"]
+        for typed, expected in (("30%", 0.3), (30, 0.3), (0.3, 0.3)):
+            for row in sheet.iter_rows(min_row=2):
+                if row[0].value == "Outsourcing saving":
+                    row[1].value = typed
+            buffer = io.BytesIO()
+            workbook.save(buffer)
+            parsed, errors = parse_workbook(buffer.getvalue())
+            self.assertEqual(errors, [], typed)
+            self.assertAlmostEqual(parsed.outsourcing_saving, expected)
         for row in sheet.iter_rows(min_row=2):
             if row[0].value == "Outsourcing saving":
-                row[1].value = 30  # meant 30%, typed as a whole number
+                row[1].value = "95%"
         buffer = io.BytesIO()
         workbook.save(buffer)
         parsed, errors = parse_workbook(buffer.getvalue())
